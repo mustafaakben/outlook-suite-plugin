@@ -13,20 +13,7 @@ param(
 # Usage: .\outlook-read.ps1 -Days 2 -Limit 50 -UnreadOnly
 # Usage: .\outlook-read.ps1 -Days 1 -Priority High        (Copilot's High arrow)
 
-. (Join-Path $PSScriptRoot "_common.ps1")
-
-# Copilot priority for each record (one table read), optionally keeping only $Want levels.
-function Add-CopilotPriority($Folder, $Result, $Since, [string[]]$Want, [int]$Limit) {
-    $t = $Folder.GetTable('@SQL="urn:schemas:httpmail:datereceived" >= ''' + $Since.ToUniversalTime().ToString('g') + '''')
-    $t.Columns.RemoveAll(); [void]$t.Columns.Add($script:Prop.LongTermEntryID); [void]$t.Columns.Add($script:CopilotProp.Score)
-    $n = $t.GetRowCount(); $map = @{}
-    if ($n -gt 0) {
-        $rows = $t.GetArray($n)
-        for ($i = 0; $i -lt $n; $i++) { if ($rows[$i, 0] -is [byte[]]) { $map[(ConvertTo-HexId $rows[$i, 0])] = ConvertTo-CopilotPriority $rows[$i, 1] } }
-    }
-    $records = @(foreach ($r in $Result.Records) { $r.CopilotPriority = [string]$map[$r.EntryID]; if (-not $Want -or $r.CopilotPriority -in $Want) { $r } })
-    if ($Want) { $Result.Total = $records.Count; $Result.Records = @($records | Select-Object -First $Limit) }
-}
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $want = @($Priority -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -34,8 +21,12 @@ try {
     $null = Connect-Outlook
     $target = Resolve-OutlookFolder -Namespace $Namespace -Path $Folder
     $since = (Get-Date).AddDays(-$Days)
-    $result = Find-MailRecords -Folder $target -From $since -UnreadOnly:$UnreadOnly -Limit $(if ($want.Count) { 100000 } else { $Limit })
-    Add-CopilotPriority -Folder $target -Result $result -Since $since -Want $want -Limit $Limit
+    # The priority comes with the same table read.
+    $result = Find-MailRecords -Folder $target -From $since -UnreadOnly:$UnreadOnly -Limit $(if ($want.Count) { 100000 } else { $Limit }) -CopilotPriority
+    if ($want.Count) {
+        $kept = @($result.Records | Where-Object { $_.CopilotPriority -in $want })
+        $result.Total = $kept.Count; $result.Records = @($kept | Select-Object -First $Limit)
+    }
     if ($Detailed) { Add-MailRecordDetails -Namespace $Namespace -Records $result.Records }
 
     $criteria = @("Last $Days day(s)")

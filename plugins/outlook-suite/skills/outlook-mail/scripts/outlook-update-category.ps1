@@ -14,7 +14,7 @@ param(
 # Usage: .\outlook-update-category.ps1 -Name "@Action" -Color DarkRed -Shortcut F2
 # Usage: .\outlook-update-category.ps1 -Name "Old" -NewName "New"
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     if (-not ($NewName -or $Color -or $Shortcut)) { Stop-WithError "Give -NewName, -Color and/or -Shortcut." }

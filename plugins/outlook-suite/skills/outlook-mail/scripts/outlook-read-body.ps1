@@ -22,7 +22,7 @@ param(
 # Usage: .\outlook-read-body.ps1 -EntryID "00000000..." -Links full
 # Usage: .\outlook-read-body.ps1 -EntryID "00000000..." -Format html      (raw HTML body)
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 if (-not $StripLinks) { $Links = "full" }
 
 # What Copilot stored on the email: priority, headline, reason, suggested replies.

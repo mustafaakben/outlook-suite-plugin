@@ -23,7 +23,7 @@
 # Outward-facing: previews unless -Confirm.
 # Usage: .\outlook-send-as.ps1 -Account "work@company.com" -To "a@x.com" -Subject "Hi" -Body "text" -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

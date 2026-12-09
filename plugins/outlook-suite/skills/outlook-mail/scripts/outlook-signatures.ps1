@@ -28,16 +28,23 @@ param(
 # Usage: .\outlook-signatures.ps1
 # Usage: .\outlook-signatures.ps1 -Action Insert -Name "Work" -EntryID "<draft EntryID>"
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
-$dir = Join-Path $env:APPDATA "Microsoft\Signatures"
-$profilesKey = "HKCU:\Software\Microsoft\Office\16.0\Outlook\Profiles"
+$dir = "$env:APPDATA\Microsoft\Signatures"
+$outlookKey = "Software\Microsoft\Office\16.0\Outlook"   # under HKEY_CURRENT_USER
 
+# The two helpers below read files and the registry with .NET. The PowerShell file and
+# registry commands cost about 60 ms the first time they run, a fifth of a List call.
 function Get-SignatureNames {
-    if (-not (Test-Path $dir)) { return @() }
-    return @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Extension -in ".htm", ".txt", ".rtf" } | ForEach-Object { $_.BaseName } | Sort-Object -Unique)
+    if (-not [IO.Directory]::Exists($dir)) { return @() }
+    $names = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::CurrentCultureIgnoreCase)
+    foreach ($file in ([IO.DirectoryInfo]$dir).GetFiles()) {
+        if ($file.Attributes -band [IO.FileAttributes]::Hidden) { continue }   # Get-ChildItem skips hidden files too
+        if ($file.Extension -in ".htm", ".txt", ".rtf") { [void]$names.Add([IO.Path]::GetFileNameWithoutExtension($file.Name)) }
+    }
+    return @($names)
 }
-function Get-SignatureFile([string]$n, [string]$ext) { return (Join-Path $dir "$n$ext") }
+function Get-SignatureFile([string]$n, [string]$ext) { return "$dir\$n$ext" }
 function Convert-RegString($v) {
     if ($null -eq $v) { return "" }
     if ($v -is [byte[]]) { return ([System.Text.Encoding]::Unicode.GetString($v)).TrimEnd([char]0) }
@@ -45,13 +52,19 @@ function Convert-RegString($v) {
 }
 # Account keys in the default profile that carry signature settings.
 function Get-AccountSignatureKeys {
-    if (-not (Test-Path $profilesKey)) { return @() }
-    $defaultProfile = (Get-ItemProperty "HKCU:\Software\Microsoft\Office\16.0\Outlook" -Name DefaultProfile -ErrorAction SilentlyContinue).DefaultProfile
-    $prof = if ($defaultProfile) { Join-Path $profilesKey $defaultProfile } else { (Get-ChildItem $profilesKey | Select-Object -First 1).PSPath }
-    return @(Get-ChildItem -Path (Join-Path $prof "9375CFF0413111d3B88A00104B2A6676") -ErrorAction SilentlyContinue | ForEach-Object {
-        $p = Get-ItemProperty $_.PSPath
-        $acct = Convert-RegString $p."Account Name"
-        if ($acct) { [pscustomobject]@{ Key = $_.PSPath; Account = $acct; New = (Convert-RegString $p."New Signature"); Reply = (Convert-RegString $p."Reply-Forward Signature") } }
+    $hkcu = [Microsoft.Win32.Registry]::CurrentUser
+    $profiles = $hkcu.OpenSubKey("$outlookKey\Profiles")
+    if (-not $profiles) { return @() }
+    $profileName = $hkcu.OpenSubKey($outlookKey).GetValue("DefaultProfile")
+    if (-not $profileName) { $profileName = @($profiles.GetSubKeyNames())[0] }
+    $accountsPath = "$outlookKey\Profiles\$profileName\9375CFF0413111d3B88A00104B2A6676"
+    $accounts = $hkcu.OpenSubKey($accountsPath)
+    if (-not $accounts) { return @() }
+    return @(foreach ($name in $accounts.GetSubKeyNames()) {
+        $key = $accounts.OpenSubKey($name)
+        $acct = Convert-RegString $key.GetValue("Account Name")
+        # Key is the path Set-ItemProperty takes (SetDefault writes through it).
+        if ($acct) { [pscustomobject]@{ Key = "Microsoft.PowerShell.Core\Registry::HKEY_CURRENT_USER\$accountsPath\$name"; Account = $acct; New = (Convert-RegString $key.GetValue("New Signature")); Reply = (Convert-RegString $key.GetValue("Reply-Forward Signature")) } }
     })
 }
 
@@ -65,7 +78,7 @@ try {
         "List" {
             $accounts = Get-AccountSignatureKeys
             $list = @(foreach ($n in $names) {
-                [ordered]@{ Name = $n; Formats = @(foreach ($e in ".htm", ".txt", ".rtf") { if (Test-Path -LiteralPath (Get-SignatureFile $n $e)) { $e.TrimStart('.') } }) }
+                [ordered]@{ Name = $n; Formats = @(foreach ($e in ".htm", ".txt", ".rtf") { if ([IO.File]::Exists((Get-SignatureFile $n $e))) { $e.TrimStart('.') } }) }
             })
             $o = [ordered]@{ Folder = $dir; Signatures = $list; Defaults = @($accounts | ForEach-Object { [ordered]@{ Account = $_.Account; New = $_.New; Reply = $_.Reply } }) }
             if ($Json) { Write-Json $o; exit 0 }

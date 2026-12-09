@@ -12,7 +12,7 @@ param(
 # Outlook Set Sensitivity: Normal, Personal, Private or Confidential.
 # Usage: .\outlook-set-sensitivity.ps1 -EntryID "00000000..." -Sensitivity Confidential
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 $map = @{ "Normal" = 0; "Personal" = 1; "Private" = 2; "Confidential" = 3 }
 $names = @{ 0 = "Normal"; 1 = "Personal"; 2 = "Private"; 3 = "Confidential" }

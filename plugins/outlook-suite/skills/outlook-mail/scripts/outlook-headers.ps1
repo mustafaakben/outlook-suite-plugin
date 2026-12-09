@@ -13,7 +13,7 @@ param(
 # Usage: .\outlook-headers.ps1 -EntryID "00000000..."
 # Usage: .\outlook-headers.ps1 -EntryID "00000000..." -Raw
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 $PR_TRANSPORT_MESSAGE_HEADERS = "http://schemas.microsoft.com/mapi/proptag/0x007D001F"
 
 function Get-Header([string]$all, [string]$name) {
@@ -28,12 +28,13 @@ try {
     $null = Connect-Outlook
     $email = Get-OutlookItem -Namespace $Namespace -EntryID $EntryID -StoreID $StoreID
     $h = ""
-    try { $h = [string]$email.PropertyAccessor.GetProperty($PR_TRANSPORT_MESSAGE_HEADERS) } catch { }
+    try { $h = [string](Invoke-ComMethod (Get-ComProperty $email "PropertyAccessor") "GetProperty" @($PR_TRANSPORT_MESSAGE_HEADERS)) } catch { }
+    $itemId = Get-ComProperty $email "EntryID"; $subject = Get-ComProperty $email "Subject"
     if (-not $h) { Stop-WithError "This item has no internet headers (drafts, sent items and some internal Exchange messages have none)." }
 
     if ($Raw) {
-        if ($Json) { Write-Json ([ordered]@{ EntryID = $email.EntryID; Subject = $email.Subject; Headers = $h }); exit 0 }
-        Write-Host "=== HEADERS: $($email.Subject) ===" -ForegroundColor Cyan
+        if ($Json) { Write-Json ([ordered]@{ EntryID = $itemId; Subject = $subject; Headers = $h }); exit 0 }
+        Write-Host "=== HEADERS: $subject ===" -ForegroundColor Cyan
         Write-Host $h
         exit 0
     }
@@ -44,8 +45,8 @@ try {
     $hops = @(foreach ($r in $received) { if ($r -match '(?i)from\s+(\S+)') { $Matches[1] } })
     [array]::Reverse($hops)
     $o = [ordered]@{
-        EntryID       = $email.EntryID
-        Subject       = $email.Subject
+        EntryID       = $itemId
+        Subject       = $subject
         From          = (@(Get-Header $h "From") -join "; ")
         ReplyTo       = (@(Get-Header $h "Reply-To") -join "; ")
         ReturnPath    = (@(Get-Header $h "Return-Path") -join "; ")

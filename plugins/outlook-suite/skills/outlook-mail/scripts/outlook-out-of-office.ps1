@@ -24,7 +24,7 @@ param(
 # Usage: .\outlook-out-of-office.ps1 -Enable -Confirm
 # Usage: .\outlook-out-of-office.ps1 -Enable -InternalMessage "Away until Monday." -StartTime "2026-11-01" -EndTime "2026-11-05" -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 $PR_OOF_STATE = "http://schemas.microsoft.com/mapi/proptag/0x661D000B"
 
 try {

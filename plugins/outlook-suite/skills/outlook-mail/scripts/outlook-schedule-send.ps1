@@ -26,7 +26,7 @@
 # Outward-facing: previews unless -Confirm.
 # Usage: .\outlook-schedule-send.ps1 -To "a@x.com" -Subject "Hello" -Body "Message" -SendAt "2026-11-02 09:00" -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     if ($SendAt -le (Get-Date)) { Stop-WithError "-SendAt must be in the future (got $(Format-MailDate $SendAt))." }

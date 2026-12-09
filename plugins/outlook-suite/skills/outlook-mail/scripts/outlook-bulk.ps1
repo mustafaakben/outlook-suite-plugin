@@ -37,7 +37,7 @@ param(
 # Usage: .\outlook-bulk.ps1 -Action MarkRead -Folder Inbox -From "newsletter@" -Days 30 -Confirm
 # Usage: .\outlook-bulk.ps1 -Action Move -Value "Archive" -EntryID $ids -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     if ($Action -in "Move", "Copy", "AddCategory", "RemoveCategory", "Importance" -and -not $Value) { Stop-WithError "-Action $Action needs -Value." }

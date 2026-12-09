@@ -10,7 +10,7 @@ param(
 # Change an existing one with outlook-update-category.ps1.
 # Usage: .\outlook-create-category.ps1 -Name "@Action" -Color Red
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

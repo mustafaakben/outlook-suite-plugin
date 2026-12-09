@@ -21,7 +21,7 @@
 # Outward-facing: previews unless -Confirm.
 # Usage: .\outlook-voting.ps1 -To "team@x.com" -Subject "Lunch poll" -Body "Where?" -Options "Pizza;Tacos;Sushi" -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

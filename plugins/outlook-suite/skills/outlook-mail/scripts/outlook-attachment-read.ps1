@@ -29,7 +29,7 @@ param(
 #        .\outlook-attachment-read.ps1 -FilePath "C:\Users\me\Dropbox\proposal.docx"
 #        .\outlook-attachment-read.ps1 -Index 1 -Json                          # newest Inbox email
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
 $PR_CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"

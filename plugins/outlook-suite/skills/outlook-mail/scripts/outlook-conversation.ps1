@@ -25,7 +25,7 @@ param(
 # Usage: .\outlook-conversation.ps1 -EntryID "00000000..."
 # Usage: .\outlook-conversation.ps1 -EntryID "00000000..." -TrimQuoted
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 # Cut a plain-text body where the quoted reply history starts.
 function Remove-QuotedHistory([string]$text) {
@@ -53,14 +53,14 @@ try {
     $ids = New-Object System.Collections.Generic.List[object]
     $source = "conversation"
     try {
-        $conv = $target.GetConversation()
+        $conv = Invoke-ComMethod $target "GetConversation"
         if ($conv) {
-            $table = $conv.GetTable()
-            $table.Columns.Add($script:Prop.LongTermEntryID) | Out-Null
-            while (-not $table.EndOfTable) {
-                $row = $table.GetNextRow()
-                $eid = $row.Item($script:Prop.LongTermEntryID)
-                $eid = if ($eid -is [byte[]]) { ConvertTo-HexId $eid } else { [string]$row.Item("EntryID") }
+            $table = Invoke-ComMethod $conv "GetTable"
+            $null = Invoke-ComMethod (Get-ComProperty $table "Columns") "Add" @($script:Prop.LongTermEntryID)
+            while (-not (Get-ComProperty $table "EndOfTable")) {
+                $row = Invoke-ComMethod $table "GetNextRow"
+                $eid = Invoke-ComMethod $row "Item" @($script:Prop.LongTermEntryID)
+                $eid = if ($eid -is [byte[]]) { ConvertTo-HexId $eid } else { [string](Invoke-ComMethod $row "Item" @("EntryID")) }
                 $ids.Add($eid)
             }
         }
@@ -82,7 +82,7 @@ try {
     $records = New-Object System.Collections.Generic.List[object]
     foreach ($id in $ids) {
         try {
-            $it = $Namespace.GetItemFromID($id)
+            $it = Invoke-ComMethod $Namespace "GetItemFromID" @($id)
             if ($HeadersOnly) { $rec = ConvertTo-MailRecord $it -WithRecipients }
             else {
                 $rec = ConvertTo-MailRecord $it -WithRecipients -WithBody -Links $Links
@@ -93,25 +93,27 @@ try {
         } catch { }
     }
     $sorted = @($records | Sort-Object { if ($_.Date) { [datetime]$_.Date } else { [datetime]::MaxValue } })
+    $topic = Get-ComProperty $target "ConversationTopic"; $conversationId = Get-ComProperty $target "ConversationID"
+    $targetId = Get-ComProperty $target "EntryID"
     $truncated = $sorted.Count -gt $Limit
     if ($truncated) { $sorted = @($sorted | Select-Object -Last $Limit) }
 
     if ($Json) {
         Write-Json ([ordered]@{
-            Topic = $target.ConversationTopic; ConversationID = $target.ConversationID; Source = $source
+            Topic = $topic; ConversationID = $conversationId; Source = $source
             Count = $sorted.Count; Truncated = $truncated; Messages = @($sorted | ForEach-Object { ConvertTo-JsonRecord $_ })
         })
         exit 0
     }
 
     Write-Host "=== CONVERSATION ===" -ForegroundColor Cyan
-    Write-Host "Topic: $($target.ConversationTopic)" -ForegroundColor Yellow
-    Write-Host "ConversationID: $($target.ConversationID)" -ForegroundColor DarkGray
+    Write-Host "Topic: $topic" -ForegroundColor Yellow
+    Write-Host "ConversationID: $conversationId" -ForegroundColor DarkGray
     Write-Host "Messages: $($sorted.Count)$(if ($truncated) { " (newest $Limit; raise -Limit for all)" })   Source: $source" -ForegroundColor Gray
     $n = 0
     foreach ($r in $sorted) {
         $n++
-        $mark = if ($r.EntryID -eq $target.EntryID) { "  <- requested email" } else { "" }
+        $mark = if ($r.EntryID -eq $targetId) { "  <- requested email" } else { "" }
         Write-Host ""
         Write-MailRecord $r -Header "--- Message $n of $($sorted.Count)$mark ---" -LinkTable
     }

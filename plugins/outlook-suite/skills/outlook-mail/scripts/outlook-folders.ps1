@@ -12,13 +12,14 @@ param(
 # Usage: .\outlook-folders.ps1 -Under "Inbox" -Depth 5
 # Usage: .\outlook-folders.ps1 -Json
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook
     $rows = New-Object System.Collections.Generic.List[object]
 
     function Add-FolderRows($folder, [string]$path, [int]$level, [string]$storeName) {
+        # Ordinary calls in this loop: over many folders they are faster than Get-ComProperty.
         foreach ($f in $folder.Folders) {
             $p = if ($path) { "$path/$($f.Name)" } else { $f.Name }
             $row = [ordered]@{ Path = $p; Mailbox = $storeName; Level = $level; EntryID = $f.EntryID; StoreID = $f.StoreID; Items = $null; Unread = $null; Subfolders = $f.Folders.Count }
@@ -33,8 +34,8 @@ try {
 
     if ($Under) {
         $start = Resolve-OutlookFolder -Namespace $Namespace -Path $Under -AllStores:$AllStores
-        $base = ($start.FolderPath -replace '^\\\\[^\\]+\\', '') -replace '\\', '/'
-        Add-FolderRows $start $base 0 $start.Store.DisplayName
+        $base = ((Get-ComProperty $start "FolderPath") -replace '^\\\\[^\\]+\\', '') -replace '\\', '/'
+        Add-FolderRows $start $base 0 (Get-ComProperty (Get-ComProperty $start "Store") "DisplayName")
     } else {
         foreach ($s in (Get-SearchStores -Namespace $Namespace -AllStores:$AllStores)) {
             Add-FolderRows $s.GetRootFolder() "" 0 $s.DisplayName

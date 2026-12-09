@@ -14,7 +14,7 @@ param(
 # Usage: .\outlook-rules-list.ps1 -Detailed
 # Usage: .\outlook-rules-list.ps1 -Mailbox "someone@x.com" -Enabled
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

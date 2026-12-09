@@ -12,7 +12,7 @@ param(
 # Outlook Set Importance: Low, Normal or High.
 # Usage: .\outlook-set-importance.ps1 -EntryID "00000000..." -Importance High
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

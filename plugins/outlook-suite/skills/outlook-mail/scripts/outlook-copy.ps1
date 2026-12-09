@@ -10,7 +10,7 @@ param(
 # Outlook Copy: copy an email into a folder (the original stays). Prints the copy's EntryID.
 # Usage: .\outlook-copy.ps1 -EntryID "00000000..." -Folder "Archive/2026"
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

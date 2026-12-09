@@ -12,7 +12,7 @@ param(
 # Usage: .\outlook-mark-read.ps1 -EntryID "00000000..." -Unread
 # Many emails at once: outlook-bulk.ps1 -Action MarkRead
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

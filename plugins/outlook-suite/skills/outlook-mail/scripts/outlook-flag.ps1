@@ -17,7 +17,7 @@ param(
 # Usage: .\outlook-flag.ps1 -EntryID "00000000..." -When Tomorrow
 # Usage: .\outlook-flag.ps1 -EntryID "00000000..." -DueDate "2026-11-01" -ReminderDate "2026-10-31 09:00"
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 $intervals = @{ "Today" = 0; "Tomorrow" = 1; "ThisWeek" = 2; "NextWeek" = 3; "NoDate" = 4 }
 

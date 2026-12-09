@@ -27,7 +27,7 @@ param(
 # Limits: only what Windows Search has indexed (Outlook mail and calendar, plus the folders in
 # Indexing Options). Mail moved in the last minutes may not be indexed yet.
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 # System.Kind values and the date column used for -Days, per -Kind.
 $script:KindMap = [ordered]@{

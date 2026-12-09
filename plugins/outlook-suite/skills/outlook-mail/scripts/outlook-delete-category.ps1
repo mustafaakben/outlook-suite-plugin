@@ -9,7 +9,7 @@ param(
 # Emails that use it keep the name as text but lose the color. Irreversible: previews unless -Confirm.
 # Usage: .\outlook-delete-category.ps1 -Name "Old Project" -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

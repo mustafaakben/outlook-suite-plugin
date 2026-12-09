@@ -20,7 +20,7 @@ param(
 # -Index counts Sent Items (newest first).
 # Usage: .\outlook-recall.ps1 -EntryID "00000000..." -OpenRecallDialog
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

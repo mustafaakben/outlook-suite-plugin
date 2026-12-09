@@ -27,7 +27,7 @@ param(
 # Usage: .\outlook-rules-manage.ps1 -Name "Newsletters" -Disable -Confirm
 # Usage: .\outlook-rules-manage.ps1 -Name "Newsletters" -Run -Folder "Inbox" -Messages Unread -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     if (-not ($Name -or $Order)) { Stop-WithError "Choose the rule with -Name or -Order (see outlook-rules-list.ps1)." }

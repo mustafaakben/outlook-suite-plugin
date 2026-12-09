@@ -12,7 +12,7 @@ param(
 # Usage: .\outlook-remove-category.ps1 -EntryID "00000000..." -Category "@Action"
 # Usage: .\outlook-remove-category.ps1 -EntryID "00000000..." -All
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 if (-not $All -and $Category.Count -eq 0) { Stop-WithError "Give -Category <name> or -All." }
 

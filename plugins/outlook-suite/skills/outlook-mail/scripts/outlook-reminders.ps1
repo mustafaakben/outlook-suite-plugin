@@ -19,7 +19,7 @@ param(
 # Usage: .\outlook-reminders.ps1
 # Usage: .\outlook-reminders.ps1 -Action Snooze -Index 1 -Minutes 60
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

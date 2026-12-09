@@ -11,7 +11,7 @@ param(
 # Usage: .\outlook-unflag.ps1 -EntryID "00000000..."
 # Usage: .\outlook-unflag.ps1 -EntryID "00000000..." -Complete
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

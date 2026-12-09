@@ -15,7 +15,7 @@ param(
 # Usage: .\outlook-search.ps1 -Subject "meeting" -From "John" -Days 7
 # Usage: .\outlook-search.ps1 -Body "invoice" -FastBody -Days 365
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 if (-not $Subject -and -not $From -and -not $Body) {
     Stop-WithError "No search criteria provided. Use -Subject, -From, or -Body." "Example: .\outlook-search.ps1 -Subject ""meeting"" -From ""John"" -Days 7"

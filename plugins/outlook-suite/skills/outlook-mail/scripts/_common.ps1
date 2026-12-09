@@ -1,12 +1,71 @@
 # Shared helpers for the outlook-mail scripts.
-# Dot-source at the top of a script:  . (Join-Path $PSScriptRoot "_common.ps1")
+# Dot-source at the top of a script:  . "$PSScriptRoot\_common.ps1"
 #
 # Works in two modes:
 #   - standalone (pwsh -File script.ps1 ...): connects to Outlook once per call.
 #   - inside outlook-host.ps1: reuses the warm Outlook session in $global:OutlookSuite.
 
 Set-StrictMode -Off
-. (Join-Path $PSScriptRoot "recipient-resolution.ps1")   # Assert-OutlookRecipients
+
+# Assert-OutlookRecipients lives in recipient-resolution.ps1. Only scripts that compose mail
+# call it, so that file is read at the first call instead of on every script start.
+function Assert-OutlookRecipients {
+    param($Mail)
+    . "$PSScriptRoot\recipient-resolution.ps1"   # defines the real function in this scope
+    Assert-OutlookRecipients $Mail
+}
+
+# ---------------------------------------------------------------------------
+# Direct COM calls
+# ---------------------------------------------------------------------------
+
+# PowerShell reads the whole type description of an Outlook object the first time each type
+# is used (10 to 30 ms per type, on every standalone call) and then takes about 1 ms per call.
+# These two helpers call a member by its name instead: about 0.5 ms and no type description.
+# They are used on the paths nearly every script goes through (connect, folder, list, one
+# item). Ordinary $object.Member syntax gives the same values. Inside a loop over many
+# objects of one type it is the faster choice (about 0.2 ms per call once the type is known).
+$script:ComObjectType = [System.__ComObject]
+
+# Reads a property the way $Object.Name does: a property Outlook refuses to read, one this kind
+# of item does not have, or a missing object gives nothing, never an error.
+function Get-ComProperty {
+    param($Object, [string]$Name)
+    if ($null -eq $Object) { return }
+    try { $value = $script:ComObjectType.InvokeMember($Name, [Reflection.BindingFlags]::GetProperty, $null, $Object, $null) }
+    catch { return }
+    if ($null -ne $value) { return , $value }   # the comma keeps arrays and Outlook collections whole
+}
+
+# Sets a property the way $Object.Name = $Value does (an error is raised when Outlook refuses).
+function Set-ComProperty {
+    param($Object, [string]$Name, $Value)
+    $plain = $null; if ($null -ne $Value) { $plain = $Value.PSObject.BaseObject }
+    try { [void]$script:ComObjectType.InvokeMember($Name, [Reflection.BindingFlags]::SetProperty, $null, $Object, @(, $plain)) }
+    catch { throw (Get-InnermostException $_.Exception) }
+}
+
+function Invoke-ComMethod {
+    param($Object, [string]$Name, [object[]]$Arguments = @())
+    # Values that came out of a pipeline carry a PowerShell wrapper that COM cannot read.
+    $plain = [object[]]::new($Arguments.Count)
+    for ($i = 0; $i -lt $Arguments.Count; $i++) { if ($null -ne $Arguments[$i]) { $plain[$i] = $Arguments[$i].PSObject.BaseObject } }
+    try { $value = $script:ComObjectType.InvokeMember($Name, [Reflection.BindingFlags]::InvokeMethod, $null, $Object, $plain) }
+    catch { throw (Get-InnermostException $_.Exception) }
+    if ($null -ne $value) { return , $value }
+}
+
+# The members of an Outlook collection (Accounts, Categories, Recipients, Attachments), in order.
+function Get-ComItems($Collection) {
+    $count = Get-ComProperty $Collection "Count"
+    for ($i = 1; $i -le $count; $i++) { Invoke-ComMethod $Collection "Item" @($i) }
+}
+
+# The error Outlook raised, without the wrappers .NET puts around a call made by name.
+function Get-InnermostException($Exception) {
+    while ($Exception.InnerException) { $Exception = $Exception.InnerException }
+    return $Exception
+}
 
 # ---------------------------------------------------------------------------
 # Connection
@@ -21,47 +80,76 @@ function Connect-Outlook {
             # A method call, not a property read: on a dead session (Outlook closed or
             # crashed) PowerShell returns $null for COM properties instead of throwing.
             $null = $global:OutlookSuite.App.GetNamespace("MAPI").GetDefaultFolder(6)
-            Set-Variable -Name Outlook -Scope 1 -Value $global:OutlookSuite.App
-            Set-Variable -Name Namespace -Scope 1 -Value $global:OutlookSuite.Namespace
+            $script:Outlook = $global:OutlookSuite.App
+            $script:Namespace = $global:OutlookSuite.Namespace
             return $global:OutlookSuite.App
         } catch {
             $global:OutlookSuite.App = $null   # stale session, reconnect below
         }
     }
 
-    $wasRunning = [bool](Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue)
-    if (-not $wasRunning) {
-        # Start Outlook with its window, never headless through COM: after a crash, a
-        # COM-started Outlook waits on a recovery prompt it cannot show and blocks every call.
-        Start-Process outlook.exe
-        $deadline = (Get-Date).AddSeconds(90)
-        while (-not (Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })) {
-            if ((Get-Date) -gt $deadline) {
-                throw "Outlook did not start within 90 s. Open Outlook once by hand (it may be showing a prompt) and retry."
-            }
-            Start-Sleep -Milliseconds 500
-        }
-    }
-    $app = New-Object -ComObject Outlook.Application
-    $ns = $app.GetNamespace("MAPI")
-    if (-not $wasRunning) {
-        # Fresh start: wait until the profile is loaded.
-        $deadline = (Get-Date).AddSeconds(30)
-        while ((Get-Date) -lt $deadline) {
-            try { if ($ns.DefaultStore) { break } } catch { }
-            Start-Sleep -Milliseconds 250
-        }
-    }
+    $wasRunning = Test-OutlookRunning
+    if (-not $wasRunning) { Start-OutlookWindow }
+    # Activator instead of New-Object -ComObject: the cmdlet costs about 20 ms more per call.
+    $type = [type]::GetTypeFromProgID("Outlook.Application")
+    if (-not $type) { throw "Outlook is not installed on this computer (Outlook.Application is not registered)." }
+    $app = [Activator]::CreateInstance($type)
+    $ns = Invoke-ComMethod $app "GetNamespace" @("MAPI")
+    if (-not $wasRunning) { Wait-OutlookProfile $ns }
     if ($global:OutlookSuite) {
         $global:OutlookSuite.App = $app
         $global:OutlookSuite.Namespace = $ns
     }
-    Set-Variable -Name Outlook -Scope 1 -Value $app
-    Set-Variable -Name Namespace -Scope 1 -Value $ns
+    # Plain assignment: Set-Variable inspects the Outlook objects it is given (20 ms or more).
+    $script:Outlook = $app
+    $script:Namespace = $ns
     return $app
 }
 
+# Starts Outlook and waits for its window. Kept out of Connect-Outlook so the usual call, with
+# Outlook already open, does not compile this code.
+function Start-OutlookWindow {
+    # Start Outlook with its window, never headless through COM: after a crash, a
+    # COM-started Outlook waits on a recovery prompt it cannot show and blocks every call.
+    Start-Process outlook.exe
+    $deadline = (Get-Date).AddSeconds(90)
+    while (-not (Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })) {
+        if ((Get-Date) -gt $deadline) {
+            throw "Outlook did not start within 90 s. Open Outlook once by hand (it may be showing a prompt) and retry."
+        }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+# After a fresh start: waits until the profile is loaded (up to 30 s).
+function Wait-OutlookProfile($Namespace) {
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        try { if ($Namespace.DefaultStore) { break } } catch { }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
 function Test-InOutlookHost { return [bool]($global:OutlookSuite -and $global:OutlookSuite.InHost) }
+
+# True when Outlook is running. Finding a process by name scans every process (about 45 ms in
+# a fresh PowerShell); looking one up by its id takes about 9 ms. So the id found last time is
+# kept in a small file and tried first. The scan runs only when that id has ended or now
+# belongs to another program, so the answer is always the same as the scan's.
+function Test-OutlookRunning {
+    $idFile = "$env:LOCALAPPDATA\outlook-suite\outlook.pid"
+    try {
+        $id = [int][IO.File]::ReadAllText($idFile)
+        if ([Diagnostics.Process]::GetProcessById($id).ProcessName -eq "OUTLOOK") { return $true }
+    } catch { }   # no file yet, or that process has ended
+    $found = [Diagnostics.Process]::GetProcessesByName("OUTLOOK")
+    if ($found.Count -eq 0) { return $false }
+    try {
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($idFile))
+        [IO.File]::WriteAllText($idFile, [string]$found[0].Id)
+    } catch { }   # the file only saves time; a call never fails over it
+    return $true
+}
 
 # ---------------------------------------------------------------------------
 # Errors and output
@@ -139,13 +227,14 @@ function Get-FolderCache {
 # Public-folder stores (ExchangeStoreType 2) are slow and skipped unless -AllStores.
 function Get-SearchStores {
     param($Namespace, [switch]$AllStores)
-    $default = $Namespace.DefaultStore
+    $default = Get-ComProperty $Namespace "DefaultStore"
+    $defaultId = Get-ComProperty $default "StoreID"
     $list = New-Object System.Collections.ArrayList
     [void]$list.Add($default)
-    foreach ($s in $Namespace.Stores) {
-        if ($s.StoreID -eq $default.StoreID) { continue }
+    foreach ($s in (Get-ComItems (Get-ComProperty $Namespace "Stores"))) {
+        if ((Get-ComProperty $s "StoreID") -eq $defaultId) { continue }
         if (-not $AllStores) {
-            try { if ($s.ExchangeStoreType -eq 2) { continue } } catch { }
+            try { if ((Get-ComProperty $s "ExchangeStoreType") -eq 2) { continue } } catch { }
         }
         [void]$list.Add($s)
     }
@@ -194,7 +283,7 @@ function Resolve-OutlookFolder {
     $folder = $null
 
     if ($parts.Count -eq 1 -and $script:WellKnownFolders.ContainsKey($parts[0].ToLowerInvariant())) {
-        $folder = $Namespace.GetDefaultFolder($script:WellKnownFolders[$parts[0].ToLowerInvariant()])
+        $folder = Invoke-ComMethod $Namespace "GetDefaultFolder" @($script:WellKnownFolders[$parts[0].ToLowerInvariant()])
     } elseif ($parts.Count -ge 1) {
         $stores = Get-SearchStores -Namespace $Namespace -AllStores:$AllStores
         # Named mailbox first: "<store display name>/..."
@@ -226,7 +315,8 @@ function Resolve-OutlookFolder {
     if (-not $folder) {
         throw "Folder '$Path' not found. Use outlook-folders.ps1 to see folder paths (add -AllStores to include public folders)."
     }
-    $cache[$key] = @($folder.EntryID, $folder.StoreID)
+    # Only the warm host lives long enough to reuse this; a standalone call skips the two id reads.
+    if (Test-InOutlookHost) { $cache[$key] = @($folder.EntryID, $folder.StoreID) }
     return $folder
 }
 
@@ -250,9 +340,9 @@ function Get-OutlookItem {
     if (-not $EntryID -and $MessageID) { return Find-OutlookItemByMessageId -Namespace $Namespace -MessageID $MessageID }
     if ($EntryID) {
         if ($StoreID) {
-            try { return $Namespace.GetItemFromID($EntryID, $StoreID) } catch { }
+            try { return (Invoke-ComMethod $Namespace "GetItemFromID" @($EntryID, $StoreID)) } catch { }
         }
-        try { return $Namespace.GetItemFromID($EntryID) } catch { }
+        try { return (Invoke-ComMethod $Namespace "GetItemFromID" @($EntryID)) } catch { }
         # Not in the default mailbox: try the other mailboxes, so callers never need a StoreID.
         foreach ($s in (Get-SearchStores -Namespace $Namespace)) {
             try { return $Namespace.GetItemFromID($EntryID, $s.StoreID) } catch { }
@@ -300,9 +390,9 @@ $script:PR_SENDER_SMTP = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
 function Get-SenderSmtp {
     param($Item)
     try {
-        $addr = $Item.SenderEmailAddress
+        $addr = Get-ComProperty $Item "SenderEmailAddress"
         if ($addr -and $addr -notmatch '^/O=') { return $addr }
-        try { $smtp = $Item.PropertyAccessor.GetProperty($script:PR_SENDER_SMTP); if ($smtp) { return $smtp } } catch { }
+        try { $smtp = Invoke-ComMethod (Get-ComProperty $Item "PropertyAccessor") "GetProperty" @($script:PR_SENDER_SMTP); if ($smtp) { return $smtp } } catch { }
         try { $ex = $Item.Sender.GetExchangeUser(); if ($ex) { return $ex.PrimarySmtpAddress } } catch { }
         return $addr
     } catch { return "" }
@@ -310,18 +400,25 @@ function Get-SenderSmtp {
 
 function Get-RecipientList {
     param($Item, [int]$Type)   # 1 = To, 2 = CC, 3 = BCC
-    $out = @()
+    return (Get-RecipientLists $Item)[$Type]
+}
+
+# To, CC and BCC of an item from one pass over its recipients: @{ 1 = To; 2 = CC; 3 = BCC }.
+function Get-RecipientLists {
+    param($Item)
+    $lists = @{ 1 = @(); 2 = @(); 3 = @() }
     try {
-        foreach ($r in $Item.Recipients) {
-            if ($r.Type -ne $Type) { continue }
-            $addr = $r.Address
+        foreach ($r in (Get-ComItems (Get-ComProperty $Item "Recipients"))) {
+            $type = [int](Get-ComProperty $r "Type")
+            if (-not $lists.ContainsKey($type)) { continue }
+            $name = Get-ComProperty $r "Name"; $addr = Get-ComProperty $r "Address"
             if (-not $addr -or $addr -match '^/O=') {
-                try { $addr = $r.PropertyAccessor.GetProperty($script:PR_SMTP_ADDRESS) } catch { }
+                try { $addr = Invoke-ComMethod (Get-ComProperty $r "PropertyAccessor") "GetProperty" @($script:PR_SMTP_ADDRESS) } catch { }
             }
-            $out += if ($addr -and $addr -ne $r.Name) { "$($r.Name) <$addr>" } else { $r.Name }
+            $lists[$type] += if ($addr -and $addr -ne $name) { "$name <$addr>" } else { $name }
         }
     } catch { }
-    return $out
+    return $lists
 }
 
 $script:ImportanceNames = @{ 0 = "Low"; 1 = "Normal"; 2 = "High" }
@@ -346,52 +443,55 @@ function Get-OutlookCategory($Namespace, [string]$Name) {
 function ConvertTo-MailRecord {
     param($Item, [switch]$WithRecipients, [switch]$WithBody, [string]$Links = "domain")
     $rec = [ordered]@{
-        EntryID        = $Item.EntryID
+        EntryID        = [string](Get-ComProperty $Item "EntryID")
         StoreID        = ""
         ConversationID = ""
         MessageID      = ""
         WebLink        = ""
         Folder         = ""
-        Subject        = $Item.Subject
+        Subject        = [string](Get-ComProperty $Item "Subject")
         From           = ""
         Date           = $null
         Unread         = $null
         Importance     = ""
         Flag           = ""
-        Categories     = $Item.Categories
+        Categories     = [string](Get-ComProperty $Item "Categories")
         Attachments    = @()
     }
-    try { $rec.StoreID = $Item.Parent.StoreID } catch { }
-    try { $rec.ConversationID = $Item.ConversationID } catch { }
-    try { $rec.MessageID = [string]$Item.PropertyAccessor.GetProperty($script:Prop.MessageID) } catch { }
-    try { $rec.WebLink = Get-MailWebLink -Namespace $Item.Session -EntryID $rec.EntryID -StoreID $rec.StoreID } catch { }
-    try { $rec.Folder = $Item.Parent.FolderPath } catch { }
+    $parent = $null; try { $parent = Get-ComProperty $Item "Parent" } catch { }
+    try { $rec.StoreID = Get-ComProperty $parent "StoreID" } catch { }
+    try { $rec.ConversationID = Get-ComProperty $Item "ConversationID" } catch { }
+    try { $rec.MessageID = [string](Invoke-ComMethod (Get-ComProperty $Item "PropertyAccessor") "GetProperty" @($script:Prop.MessageID)) } catch { }
+    try { $rec.WebLink = Get-MailWebLink -Namespace (Get-ComProperty $Item "Session") -EntryID $rec.EntryID -StoreID $rec.StoreID } catch { }
+    try { $rec.Folder = Get-ComProperty $parent "FolderPath" } catch { }
     try {
-        $name = $Item.SenderName; $smtp = Get-SenderSmtp $Item
+        $name = Get-ComProperty $Item "SenderName"; $smtp = Get-SenderSmtp $Item
         $rec.From = if ($smtp -and $smtp -ne $name) { "$name <$smtp>" } else { $name }
     } catch { }
     $date = $null
     foreach ($p in "ReceivedTime", "SentOn", "LastModificationTime") {
-        try { $v = $Item.$p; if ($v -and ([datetime]$v).Year -lt 4500) { $date = $v; break } } catch { }
+        try { $v = Get-ComProperty $Item $p; if ($v -and ([datetime]$v).Year -lt 4500) { $date = $v; break } } catch { }
     }
     $rec.Date = $date
-    try { $rec.Unread = [bool]$Item.UnRead } catch { }
-    try { $rec.Importance = $script:ImportanceNames[[int]$Item.Importance] } catch { }
+    try { $rec.Unread = [bool](Get-ComProperty $Item "UnRead") } catch { }
+    try { $rec.Importance = $script:ImportanceNames[[int](Get-ComProperty $Item "Importance")] } catch { }
     try {
-        $rec.Flag = switch ([int]$Item.FlagStatus) { 2 { "Flagged" } 1 { "Complete" } default { "" } }
-        if ($rec.Flag -and $Item.TaskDueDate -and ([datetime]$Item.TaskDueDate).Year -lt 4500) { $rec.Flag += " (due $(Format-MailDate $Item.TaskDueDate))" }
+        $rec.Flag = switch ([int](Get-ComProperty $Item "FlagStatus")) { 2 { "Flagged" } 1 { "Complete" } default { "" } }
+        if ($rec.Flag) {
+            $due = Get-ComProperty $Item "TaskDueDate"
+            if ($due -and ([datetime]$due).Year -lt 4500) { $rec.Flag += " (due $(Format-MailDate $due))" }
+        }
     } catch { }
     try {
-        for ($i = 1; $i -le $Item.Attachments.Count; $i++) { $rec.Attachments += $Item.Attachments.Item($i).FileName }
+        foreach ($a in (Get-ComItems (Get-ComProperty $Item "Attachments"))) { $rec.Attachments += Get-ComProperty $a "FileName" }
     } catch { }
     if ($WithRecipients) {
-        $rec.To = @(Get-RecipientList $Item 1)
-        $rec.CC = @(Get-RecipientList $Item 2)
-        $rec.BCC = @(Get-RecipientList $Item 3)
+        $recipients = Get-RecipientLists $Item
+        $rec.To = @($recipients[1]); $rec.CC = @($recipients[2]); $rec.BCC = @($recipients[3])
     }
     if ($WithBody) {
-        $html = ""; try { $html = $Item.HTMLBody } catch { }
-        $res = Format-MailLinks -Text $Item.Body -Html $html -Mode $Links
+        $html = ""; try { $html = Get-ComProperty $Item "HTMLBody" } catch { }
+        $res = Format-MailLinks -Text (Get-ComProperty $Item "Body") -Html $html -Mode $Links
         $rec.Body = $res.Text
         $rec.Links = $res.Links
     }
@@ -509,10 +609,10 @@ function Get-MailboxWebInfo {
     $cache = Get-WebLinkCache
     if ($cache.ContainsKey($StoreID)) { return $cache[$StoreID] }
     $info = $null
-    foreach ($a in $Namespace.Accounts) {
+    foreach ($a in (Get-ComItems (Get-ComProperty $Namespace "Accounts"))) {
         try {
-            if ($a.DeliveryStore.StoreID -ne $StoreID) { continue }
-            if ([string]$a.ExchangeMailboxServerName -match 'MailboxId=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})@') {
+            if ((Get-ComProperty (Get-ComProperty $a "DeliveryStore") "StoreID") -ne $StoreID) { continue }
+            if ([string](Get-ComProperty $a "ExchangeMailboxServerName") -match 'MailboxId=([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})@') {
                 $guid = $Matches[1].ToLowerInvariant()
                 # Outlook.com mailboxes (GUID ending in 16 zeros) open on outlook.live.com.
                 $webHost = if ($guid.EndsWith("-0000-000000000000")) { "outlook.live.com" } else { "outlook.office365.com" }
@@ -529,30 +629,30 @@ function Get-MailboxWebInfo {
 # (Graph's "id" field is the same value with - and _ in place of + and /).
 function ConvertTo-OwaItemId {
     param([string]$EntryID, [string]$MailboxGuid)
-    $eid = New-Object byte[] ($EntryID.Length / 2)
-    for ($i = 0; $i -lt $eid.Length; $i++) { $eid[$i] = [Convert]::ToByte($EntryID.Substring($i * 2, 2), 16) }
-    $guid = [Text.Encoding]::ASCII.GetBytes($MailboxGuid)
-    $raw = New-Object System.Collections.Generic.List[byte]
-    $raw.Add(3)                                                          # mailbox item, GUID based
-    $raw.Add([byte]$guid.Length); $raw.Add(0); $raw.AddRange($guid)      # 16-bit length, GUID text
-    $raw.Add(0)                                                          # no special processing
-    $raw.Add([byte]($eid.Length -band 0xFF)); $raw.Add([byte]($eid.Length -shr 8)); $raw.AddRange($eid)
-    # Run-length step: a byte that repeats is written twice, then the number of further repeats.
-    $packed = New-Object System.Collections.Generic.List[byte]
-    $packed.Add(1)                                                       # 1 = compressed
-    $i = 0
-    while ($i -lt $raw.Count) {
-        $b = $raw[$i]; $packed.Add($b)
-        if ($i + 1 -lt $raw.Count -and $raw[$i + 1] -eq $b) {
-            $packed.Add($b); $j = $i + 2
-            while ($j -lt $raw.Count -and $raw[$j] -eq $b -and $j - $i -lt 257) { $j++ }
-            $packed.Add([byte]($j - $i - 2)); $i = $j
-        } else { $i++ }
+    # The bytes are handled as Latin-1 text (one character per byte), so .NET does the work in
+    # two calls; a PowerShell loop over every byte took about 2 ms per email.
+    if (-not $script:OwaRun) {
+        # Built at the first web link, so scripts that make none do not pay for it.
+        $script:Latin1 = [Text.Encoding]::GetEncoding(28591)
+        # A run of one byte, 2 to 257 long.
+        $script:OwaRun = [regex]::new('(.)\1{1,256}', [Text.RegularExpressions.RegexOptions]::Singleline)
+        $script:OwaRunPack = [Text.RegularExpressions.MatchEvaluator] { param($m) $m.Value.Substring(0, 2) + [char]($m.Length - 2) }
     }
-    if ($packed.Count -le $raw.Count) { return [Convert]::ToBase64String($packed.ToArray()) }
-    $plain = New-Object System.Collections.Generic.List[byte]
-    $plain.Add(0); $plain.AddRange($raw)                                 # 0 = stored as is
-    return [Convert]::ToBase64String($plain.ToArray())
+    $eid = ConvertFrom-HexId $EntryID
+    $raw = "$([char]3)" +                                                # mailbox item, GUID based
+        [char]$MailboxGuid.Length + [char]0 + $MailboxGuid +             # 16-bit length, GUID text
+        [char]0 +                                                        # no special processing
+        [char]($eid.Length -band 0xFF) + [char]($eid.Length -shr 8) + $script:Latin1.GetString($eid)
+    # Run-length step: a byte that repeats is written twice, then the number of further repeats.
+    $packed = "$([char]1)" + $script:OwaRun.Replace($raw, $script:OwaRunPack)   # 1 = compressed
+    if ($packed.Length -le $raw.Length) { return [Convert]::ToBase64String($script:Latin1.GetBytes($packed)) }
+    return [Convert]::ToBase64String($script:Latin1.GetBytes("$([char]0)" + $raw))   # 0 = stored as is
+}
+
+# Hex text -> bytes. [Convert]::FromHexString needs .NET 5; Windows PowerShell 5.1 has SoapHexBinary.
+function ConvertFrom-HexId([string]$Hex) {
+    if ($PSVersionTable.PSVersion.Major -ge 7) { return , [Convert]::FromHexString($Hex) }
+    return , [System.Runtime.Remoting.Metadata.W3cXsd2001.SoapHexBinary]::Parse($Hex).Value
 }
 
 # Link that opens the email in Outlook on the web (the same URL as Graph's webLink),
@@ -628,22 +728,38 @@ function New-MailDaslFilter {
     return "@SQL=" + ($q -join " AND ")
 }
 
+# One table read: the rows of $Folder that pass $Filter, with exactly $Columns, as a 2-D array
+# (row, column). -SortBy sorts newest first. -Limit 0 reads every row.
+# Returns Total (how many rows match) and Rows ($null when none match). No item is opened.
+function Read-FolderTable {
+    param($Folder, [string]$Filter = "", [string[]]$Columns, [string]$SortBy = "", [int]$Limit = 0)
+    $table = if ($Filter) { Invoke-ComMethod $Folder "GetTable" @($Filter) } else { Invoke-ComMethod $Folder "GetTable" }
+    # Counted before the columns and the sort are set up: for no rows that work is wasted.
+    $total = Invoke-ComMethod $table "GetRowCount"
+    if ($total -eq 0) { return [pscustomobject]@{ Total = 0; Rows = $null } }
+    $tableColumns = Get-ComProperty $table "Columns"
+    Invoke-ComMethod $tableColumns "RemoveAll"
+    foreach ($c in $Columns) { $null = Invoke-ComMethod $tableColumns "Add" @($c) }
+    if ($SortBy) { Invoke-ComMethod $table "Sort" @($SortBy, $true) }
+    $n = if ($Limit -gt 0) { [Math]::Min($Limit, $total) } else { $total }
+    $rows = Invoke-ComMethod $table "GetArray" @($n)
+    return [pscustomobject]@{ Total = $total; Rows = $rows }
+}
+
 # Rows of a folder as list records, newest first. Reads only table columns; no item is opened.
+# -CopilotPriority adds that field to each record (one more column of the same table read).
 function Get-MailTableRecords {
-    param($Folder, [string]$Filter = "", [int]$Limit = 50, [string]$SortBy = "ReceivedTime")
-    $table = if ($Filter) { $Folder.GetTable($Filter) } else { $Folder.GetTable() }
-    $table.Columns.RemoveAll()
+    param($Folder, [string]$Filter = "", [int]$Limit = 50, [string]$SortBy = "ReceivedTime", [switch]$CopilotPriority)
     $cols = @("EntryID", "Subject", "SenderName", $script:Prop.SenderSmtp, "To", "ReceivedTime",
         $script:Prop.MessageFlags, $script:Prop.HasAttach, "Importance", "Categories", $script:Prop.FlagStatus,
         $script:Prop.Preview, $script:Prop.LongTermEntryID, $script:Prop.ConversationID, $script:Prop.MessageID)
-    foreach ($c in $cols) { [void]$table.Columns.Add($c) }
-    $table.Sort($SortBy, $true)
-    $total = $table.GetRowCount()
+    if ($CopilotPriority) { $cols += $script:CopilotProp.Score }
+    $found = Read-FolderTable -Folder $Folder -Filter $Filter -Columns $cols -SortBy $SortBy -Limit ([Math]::Max($Limit, 1))
+    $rows = $found.Rows; $total = $found.Total
     $n = [Math]::Min($Limit, $total)
-    $rows = $null
-    if ($n -gt 0) { $rows = $table.GetArray($n) }   # direct assignment keeps the 2-D array (an if-expression would flatten it)
-    $store = $Folder.StoreID; $path = $Folder.FolderPath
     $list = New-Object System.Collections.Generic.List[object]
+    if ($n -le 0) { return [pscustomobject]@{ Total = $total; Records = $list } }
+    $store = Get-ComProperty $Folder "StoreID"; $path = Get-ComProperty $Folder "FolderPath"
     for ($i = 0; $i -lt $n; $i++) {
         $eid = $rows[$i, 12]; $eid = if ($eid -is [byte[]]) { ConvertTo-HexId $eid } else { [string]$rows[$i, 0] }
         $conv = $rows[$i, 13]; $conv = if ($conv -is [byte[]]) { ConvertTo-HexId $conv } else { "" }
@@ -668,6 +784,7 @@ function Get-MailTableRecords {
             HasAttachments = [bool]$rows[$i, 7]
             Preview        = (Format-Preview ([string]$rows[$i, 11]) 200)
         }
+        if ($CopilotPriority) { $rec.CopilotPriority = [string](ConvertTo-CopilotPriority $rows[$i, 15]) }
         $list.Add($rec)
     }
     return [pscustomobject]@{ Total = $total; Records = $list }
@@ -686,7 +803,8 @@ function Find-MailRecords {
         [switch]$FastBody,
         [switch]$UnreadOnly, [switch]$ReadOnly, [switch]$HasAttachment, [switch]$Flagged,
         [string]$Importance, [string]$Category,
-        [int]$Limit = 50, [int]$MaxScan = 5000
+        [int]$Limit = 50, [int]$MaxScan = 5000,
+        [switch]$CopilotPriority   # add Copilot's priority to each record
     )
     $common = @{ From = $From; To = $To; Subject = $Subject; Sender = $Sender; Recipient = $Recipient
         UnreadOnly = $UnreadOnly; ReadOnly = $ReadOnly; HasAttachment = $HasAttachment; Flagged = $Flagged
@@ -697,7 +815,7 @@ function Find-MailRecords {
     if (-not $BodyContains -or $FastBody) {
         if ($BodyContains) { $common.BodyIndexed = $BodyContains }
         $filter = New-MailDaslFilter @common
-        return Get-MailTableRecords -Folder $Folder -Filter $filter -Limit $Limit
+        return Get-MailTableRecords -Folder $Folder -Filter $filter -Limit $Limit -CopilotPriority:$CopilotPriority
     }
 
     # Exact substring body search over the pre-filtered candidates.
@@ -715,7 +833,7 @@ function Find-MailRecords {
     }
     if ($hits.Count -eq 0) { return [pscustomobject]@{ Total = 0; Records = @(); Scanned = $scanned } }
     # Re-read the hits through the table so records have the same shape as other searches.
-    $all = Get-MailTableRecords -Folder $Folder -Filter $filter -Limit 100000
+    $all = Get-MailTableRecords -Folder $Folder -Filter $filter -Limit 100000 -CopilotPriority:$CopilotPriority
     $keep = @{}; foreach ($h in $hits) { $keep[$h] = $true }
     $records = @($all.Records | Where-Object { $keep.ContainsKey($_.EntryID) })
     return [pscustomobject]@{ Total = $records.Count; Records = $records; Scanned = $scanned }
@@ -756,10 +874,10 @@ function Add-MailRecordDetails {
 function Write-MailList {
     param($Result, $Folder, [string]$Title = "OUTLOOK FIND", [string[]]$Criteria = @(), [int]$Limit = 50)
     Write-Host "=== $Title ===" -ForegroundColor Cyan
-    Write-Host "Folder: $($Folder.FolderPath)"
+    Write-Host "Folder: $(Get-ComProperty $Folder 'FolderPath')"
     if ($Criteria.Count -gt 0) { Write-Host "Filters: $($Criteria -join ' | ')" -ForegroundColor Gray }
     Write-Host ""
-    Add-MailListLinks -Namespace $Folder.Session -Records $Result.Records
+    Add-MailListLinks -Namespace (Get-ComProperty $Folder "Session") -Records $Result.Records
     $n = 0
     foreach ($r in $Result.Records) {
         $n++
@@ -795,13 +913,13 @@ function Write-MailList {
 # JSON rendering of list results.
 function Write-MailListJson {
     param($Result, $Folder, [hashtable]$Query = @{})
-    Add-MailListLinks -Namespace $Folder.Session -Records $Result.Records
+    Add-MailListLinks -Namespace (Get-ComProperty $Folder "Session") -Records $Result.Records
     $records = @(foreach ($r in $Result.Records) {
         $o = ConvertTo-JsonRecord $r
         $o.Remove("Folder"); $o.Remove("StoreID")
         $o
     })
-    Write-Json ([ordered]@{ folder = $Folder.FolderPath; storeId = $Folder.StoreID; total = $Result.Total; count = $records.Count; query = $Query; items = $records })
+    Write-Json ([ordered]@{ folder = (Get-ComProperty $Folder "FolderPath"); storeId = (Get-ComProperty $Folder "StoreID"); total = $Result.Total; count = $records.Count; query = $Query; items = $records })
 }
 
 # Resolve -Days / -DateFrom / -DateTo into a [From, To] pair (To may be $null = now).
@@ -839,8 +957,18 @@ function ConvertTo-CopilotPriority($Score) {
 #   Priority (High/Normal/Low/""), Score, Headline, Reason, OriginalScore, SmartReplies (rank order)
 function Get-CopilotInsight {
     param($Item)
-    $pa = $Item.PropertyAccessor
-    $get = { param($name) try { return $pa.GetProperty($name) } catch { return $null } }
+    $pa = Get-ComProperty $Item "PropertyAccessor"
+    # The four properties in one call. A property the item does not have comes back as a
+    # negative error code (a real score is 1, 3 or 5), which reads as $null here.
+    $names = @($script:CopilotProp.Score, $script:CopilotProp.Headline, $script:CopilotProp.Reason, $script:CopilotProp.SmartReply)
+    $values = @{}
+    try {
+        $read = Invoke-ComMethod $pa "GetProperties" @(, $names)
+        for ($i = 0; $i -lt $names.Count; $i++) { if (-not ($read[$i] -is [int] -and $read[$i] -lt 0)) { $values[$names[$i]] = $read[$i] } }
+    } catch {
+        foreach ($n in $names) { try { $values[$n] = Invoke-ComMethod $pa "GetProperty" @($n) } catch { } }
+    }
+    $get = { param($name) return $values[$name] }
     $score = & $get $script:CopilotProp.Score
     $info = [ordered]@{
         Priority      = (ConvertTo-CopilotPriority $score)
@@ -858,14 +986,25 @@ function Get-CopilotInsight {
             if ($null -ne $r.OriginalScore) { $info.OriginalScore = [int]$r.OriginalScore }
         } catch { $info.Reason = "" }
     }
-    $replyJson = & $get $script:CopilotProp.SmartReply
-    if ($replyJson) {
-        try {
-            $entities = @(($replyJson | ConvertFrom-Json) | ForEach-Object { $_.entities } | Where-Object { $_.value })
-            $info.SmartReplies = @($entities | Sort-Object { [double]$_.confidence } | ForEach-Object { [string]$_.value })
-        } catch { $info.SmartReplies = @() }
-    }
+    $info.SmartReplies = @(ConvertFrom-SmartReplyJson (& $get $script:CopilotProp.SmartReply))
     return $info
+}
+
+# Copilot's suggested replies for one item, in rank order; nothing when it stored none.
+# One property read, for lists that need only the replies (Get-CopilotInsight reads four).
+function Get-CopilotSmartReplies {
+    param($Item)
+    $json = $null
+    try { $json = Invoke-ComMethod (Get-ComProperty $Item "PropertyAccessor") "GetProperty" @($script:CopilotProp.SmartReply) } catch { }
+    return @(ConvertFrom-SmartReplyJson $json)
+}
+
+function ConvertFrom-SmartReplyJson($Json) {
+    if (-not $Json) { return @() }
+    try {
+        $entities = @(($Json | ConvertFrom-Json) | ForEach-Object { $_.entities } | Where-Object { $_.value })
+        return @($entities | Sort-Object { [double]$_.confidence } | ForEach-Object { [string]$_.value })
+    } catch { return @() }
 }
 
 # ---------------------------------------------------------------------------
@@ -954,7 +1093,8 @@ function Format-Preview {
     if (-not $Text) { return "" }
     # Newsletters pad their preview with invisible characters; drop them before collapsing spaces.
     $t = ($Text -replace $script:InvisibleChars, '' -replace '\s+', ' ').Trim()
-    $t = (Format-MailLinks -Text $t -Mode domain).Text
+    # Most previews hold no link; only those that do pay for the link pass.
+    if ($t -match '(?i)https?://|www\.|mailto:') { $t = (Format-MailLinks -Text $t -Mode domain).Text }
     if ($t.Length -gt $Length) { $t = $t.Substring(0, $Length) + "..." }
     return $t
 }
@@ -1143,10 +1283,10 @@ function Set-MailFields {
         [switch]$ReadReceipt, [switch]$DeliveryReceipt, [string]$VotingOptions, $SendAt,
         [string[]]$Attachment = @()
     )
-    if ($PSBoundParameters.ContainsKey("To") -and $To) { $Mail.To = $To }
-    if ($PSBoundParameters.ContainsKey("CC") -and $CC) { $Mail.CC = $CC }
-    if ($PSBoundParameters.ContainsKey("BCC") -and $BCC) { $Mail.BCC = $BCC }
-    if ($Subject) { $Mail.Subject = $Subject }
+    if ($PSBoundParameters.ContainsKey("To") -and $To) { Set-ComProperty $Mail "To" $To }
+    if ($PSBoundParameters.ContainsKey("CC") -and $CC) { Set-ComProperty $Mail "CC" $CC }
+    if ($PSBoundParameters.ContainsKey("BCC") -and $BCC) { Set-ComProperty $Mail "BCC" $BCC }
+    if ($Subject) { Set-ComProperty $Mail "Subject" $Subject }
     if ($Account) {
         $acct = $null
         foreach ($a in $Namespace.Accounts) {
@@ -1155,8 +1295,8 @@ function Set-MailFields {
         if (-not $acct) { throw "Account '$Account' not found. See outlook-accounts-list.ps1." }
         $Mail.SendUsingAccount = $acct
     }
-    if ($Importance) { $Mail.Importance = @{ "Low" = 0; "Normal" = 1; "High" = 2 }[$Importance] }
-    if ($Sensitivity) { $Mail.Sensitivity = @{ "Normal" = 0; "Personal" = 1; "Private" = 2; "Confidential" = 3 }[$Sensitivity] }
+    if ($Importance) { Set-ComProperty $Mail "Importance" (@{ "Low" = 0; "Normal" = 1; "High" = 2 }[$Importance]) }
+    if ($Sensitivity) { Set-ComProperty $Mail "Sensitivity" (@{ "Normal" = 0; "Personal" = 1; "Private" = 2; "Confidential" = 3 }[$Sensitivity]) }
     if ($ReadReceipt) { $Mail.ReadReceiptRequested = $true }
     if ($DeliveryReceipt) { $Mail.OriginatorDeliveryReportRequested = $true }
     if ($VotingOptions) { $Mail.VotingOptions = $VotingOptions }
@@ -1172,9 +1312,9 @@ function Set-MailFields {
 # Sending is gated: without -Confirm (and with confirmation on) it previews and discards.
 function Invoke-NewMail {
     param([hashtable]$P, [string]$Action = "draft", [switch]$Send, [string]$Next = "")
-    $mail = $Outlook.CreateItem(0)
+    $mail = Invoke-ComMethod $Outlook "CreateItem" @(0)   # 0 = mail item
     $body = Get-ComposeBody -Body $P.Body -HTML:([bool]$P.HTML) -HtmlFile $P.HtmlFile -Native:([bool]$P.Native)
-    if ($body.Html) { $mail.HTMLBody = $body.Html } elseif ($null -ne $body.Text) { $mail.Body = $body.Text }
+    if ($body.Html) { Set-ComProperty $mail "HTMLBody" $body.Html } elseif ($null -ne $body.Text) { Set-ComProperty $mail "Body" $body.Text }
     $fields = @{}
     foreach ($k in "To", "CC", "BCC", "Subject", "Account", "Importance", "Sensitivity", "VotingOptions", "SendAt", "Attachment", "ReadReceipt", "DeliveryReceipt") {
         if ($P.ContainsKey($k) -and $null -ne $P[$k] -and "$($P[$k])" -ne "") { $fields[$k] = $P[$k] }
@@ -1187,7 +1327,7 @@ function Invoke-NewMail {
         if (-not ([bool]$P.Confirm -or -not (Test-ConfirmRequired -Action $Action))) {
             Write-ComposeSummary -Mail $mail -Title "PREVIEW (not sent)" -Json:([bool]$P.Json) -Action $Action
             if (-not $P.Json) { Approve-Action -Action $Action -Confirmed $false -What "sending" | Out-Null }
-            try { $mail.Close(1) } catch { }   # olDiscard
+            try { $null = Invoke-ComMethod $mail "Close" @(1) } catch { }   # olDiscard
             return
         }
         $summaryMail = $mail
@@ -1203,21 +1343,24 @@ function Invoke-NewMail {
 # Text summary of a composed message (draft or about to send).
 function Write-ComposeSummary {
     param($Mail, [string]$Title, [string]$Original = "", [switch]$Json, [string]$Action = "", [string]$Next = "")
-    $att = @(); for ($i = 1; $i -le $Mail.Attachments.Count; $i++) { $att += $Mail.Attachments.Item($i).FileName }
-    $preview = Format-Preview $Mail.Body 300
+    $att = @(); foreach ($a in (Get-ComItems (Get-ComProperty $Mail "Attachments"))) { $att += Get-ComProperty $a "FileName" }
+    $preview = Format-Preview (Get-ComProperty $Mail "Body") 300
     $o = [ordered]@{
-        Result = $Title; Action = $Action; EntryID = $Mail.EntryID; Subject = $Mail.Subject
-        To = $Mail.To; CC = $Mail.CC; BCC = $Mail.BCC
-        From = $(try { $Mail.SendUsingAccount.SmtpAddress } catch { "" })
-        Format = @{ 1 = "text"; 2 = "html"; 3 = "rtf" }[[int]$Mail.BodyFormat]
+        Result = $Title; Action = $Action; EntryID = (Get-ComProperty $Mail "EntryID"); Subject = (Get-ComProperty $Mail "Subject")
+        To = (Get-ComProperty $Mail "To"); CC = (Get-ComProperty $Mail "CC"); BCC = (Get-ComProperty $Mail "BCC")
+        From = (Get-ComProperty (Get-ComProperty $Mail "SendUsingAccount") "SmtpAddress")
+        Format = @{ 1 = "text"; 2 = "html"; 3 = "rtf" }[[int](Get-ComProperty $Mail "BodyFormat")]
         Attachments = $att; Preview = $preview
     }
+    # A read that returned nothing becomes a plain $null; Windows PowerShell 5.1 would write it as {} in JSON.
+    foreach ($k in @($o.Keys)) { if ($null -eq $o[$k]) { $o[$k] = $null } }
     # A saved draft opens on the web too. A sent message has no EntryID here (it is in Sent Items).
     if ($o.EntryID) {
         $o.WebLink = ""
-        try { $o.WebLink = Get-MailWebLink -Namespace $Mail.Session -EntryID $o.EntryID -StoreID $Mail.Parent.StoreID } catch { }
+        try { $o.WebLink = Get-MailWebLink -Namespace (Get-ComProperty $Mail "Session") -EntryID $o.EntryID -StoreID (Get-ComProperty (Get-ComProperty $Mail "Parent") "StoreID") } catch { }
     }
-    if ($Mail.DeferredDeliveryTime -and ([datetime]$Mail.DeferredDeliveryTime).Year -lt 4500) { $o.SendAt = Format-MailDateIso $Mail.DeferredDeliveryTime }
+    $deferred = Get-ComProperty $Mail "DeferredDeliveryTime"
+    if ($deferred -and ([datetime]$deferred).Year -lt 4500) { $o.SendAt = Format-MailDateIso $deferred }
     if ($Original) { $o.InReplyTo = $Original }
     if ($Json) { Write-Json $o; return }
     Write-Host "=== $Title ===" -ForegroundColor Green
@@ -1230,7 +1373,7 @@ function Write-ComposeSummary {
     if ($o.CC) { Write-Host "  CC: $($o.CC)" }
     if ($o.BCC) { Write-Host "  BCC: $($o.BCC)" }
     Write-Host "  Format: $($o.Format)"
-    if ($o.SendAt) { Write-Host "  Send at: $(Format-MailDate $Mail.DeferredDeliveryTime)" -ForegroundColor Cyan }
+    if ($o.SendAt) { Write-Host "  Send at: $(Format-MailDate $deferred)" -ForegroundColor Cyan }
     if ($att.Count) { Write-Host "  Attachments ($($att.Count)): $($att -join ', ')" }
     if ($preview) { Write-Host "  Preview: $preview" -ForegroundColor Gray }
     if ($Next) { Write-Host "  Next: $Next" -ForegroundColor DarkGray }
@@ -1249,10 +1392,11 @@ function Test-ConfirmRequired {
     $envValue = $env:OUTLOOK_SUITE_REQUIRE_CONFIRM
     if ($envValue -in @("0", "false", "False")) { return $false }
     if ($envValue -in @("1", "true", "True")) { return $true }
-    $cfgPath = Join-Path $env:APPDATA "outlook-suite\config.json"
-    if (Test-Path $cfgPath) {
+    # .NET file calls: Join-Path / Test-Path / Get-Content cost about 20 ms the first time.
+    $cfgPath = "$env:APPDATA\outlook-suite\config.json"
+    if ([IO.File]::Exists($cfgPath)) {
         try {
-            $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+            $cfg = [IO.File]::ReadAllText($cfgPath) | ConvertFrom-Json
             if ($cfg.actions -and $null -ne $cfg.actions.$Action) { return [bool]$cfg.actions.$Action }
             if ($null -ne $cfg.requireConfirm) { return [bool]$cfg.requireConfirm }
         } catch { }
