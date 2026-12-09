@@ -1,6 +1,6 @@
 ---
 name: outlook-mail
-description: "Manage classic Outlook email on Windows through PowerShell COM: triage (untagged, by tag, not replied, Copilot priority), Copilot insights (priority ranking, headline, reason, suggested replies as drafts), find, read, full threads, reply/forward in thread with HTML, draft, send, move, bulk actions, folders, rules, categories, flags, attachments, headers, junk, signatures, reminders, out-of-office. Use for any Outlook mail task on the local Windows PC. Fast (one Table query per search), agent-friendly (EntryIDs everywhere, -Json, exit codes), with a confirm switch on every irreversible action."
+description: "Manage classic Outlook email on Windows through PowerShell COM: triage (untagged, by tag, not replied, Copilot priority), Copilot insights (priority ranking, headline, reason, suggested replies as drafts), find, read, full threads, reply/forward in thread with HTML, draft, send, move, bulk actions, folders, rules, categories, flags, attachments, headers, junk, signatures, reminders, snooze, out-of-office. Use for any Outlook mail task on the local Windows PC. Fast (one Table query per search), agent-friendly (EntryIDs everywhere, -Json, exit codes), with a confirm switch on every irreversible action."
 ---
 
 # Outlook Mail
@@ -39,6 +39,7 @@ description: "Manage classic Outlook email on Windows through PowerShell COM: tr
 | Send a reviewed draft | `outlook-send-draft.ps1` | `-EntryID -Confirm` |
 | Send new email | `outlook-send.ps1` / `outlook-send-as.ps1` (`-Account`) | same as draft + `-Confirm` |
 | Send later | `outlook-schedule-send.ps1` | `-SendAt "2026-11-02 09:00" -Confirm` |
+| Snooze an email (it comes back to the Inbox later) | `outlook-snooze.ps1` | `-EntryID -Until "2026-12-10 08:00" | -Minutes 30 | -When LaterToday|Tomorrow|NextWeek`; `-Action List`; `-Action Cancel -EntryID -Confirm` (see Snooze) |
 | Voting buttons / receipts | `outlook-voting.ps1` (`-Options "A;B"`), `outlook-request-receipt.ps1` | `-Confirm` |
 | Reply / reply all in thread | `outlook-reply.ps1` | `-EntryID -Body | -HTML/-HtmlFile | -SmartReply 1-3 [-ReplyAll] [-RemoveAutoSignature] [-DraftEntryID] [-Send -Confirm]` |
 | Forward | `outlook-forward.ps1` | `-EntryID -To [-Body] [-DraftEntryID] [-Send -Confirm]` |
@@ -158,6 +159,16 @@ Text is the default and keeps everything needed to act: `EntryID`, `Conversation
 
 Typical flow: `outlook-reply.ps1 -EntryID <id> -HtmlFile reply.html -ReplyAll -RemoveAutoSignature` (draft saved, EntryID printed) -> user reviews in Outlook -> `outlook-send-draft.ps1 -EntryID <draft> -Confirm`.
 
+## Snooze
+
+Classic Outlook has no snooze, so `outlook-snooze.ps1` forwards the email to your own address with Delay Delivery.
+
+- Snooze marks the whole thread read, tags it `Snoozed`, and leaves the original where it is. At the chosen time a copy arrives unread as `Reminder: <subject>`, with the original email inside and a first line `Reminder: <date and time>`. Nothing in it says "snooze", and Reply on it goes to the original sender.
+- It sends without `-Confirm`, because the only recipient is your own address (the script refuses to send when the copy has any other recipient).
+- The copy waits in the Outbox until its time (Exchange: on the server; other accounts: Outlook must be running). `-Action List` shows what is waiting; `-Action Cancel -EntryID <original> -Confirm` deletes the waiting copy and removes the tag.
+- The `Snoozed` tag stays on the original after the reminder arrives; remove it with `outlook-remove-category.ps1`.
+- Do not open messages that wait in the Outbox through the object model (`Folder.Items`, `GetItemFromID`): Outlook then withdraws them from sending and they stay in the Outbox. Snooze reads the Outbox through a Table for that reason.
+
 ## Confirmation
 
 Every irreversible or outward-facing action is available, and each one checks a confirmation flag. Without `-Confirm` it previews exactly what would happen and does nothing (exit 0).
@@ -168,7 +179,7 @@ Gated actions, by the key used in config.json. The keys cover every skill in the
 |---|---|
 | `send` | mail: send, send-as, send-draft, schedule-send, voting, request-receipt, reply/forward `-Send`. Calendar: create and recurring with attendees, hold-to-invite, update `-SendUpdate`, forward `-Send`, cancel. Tasks: assign |
 | `respond` | calendar respond (accept, tentative, decline) |
-| `delete` | mail delete (and `-Permanent`), recall `-DeleteUnread`; calendar, contact, task and note delete; contacts dedupe `-Merge` |
+| `delete` | mail delete (and `-Permanent`), recall `-DeleteUnread`, snooze cancel; calendar, contact, task and note delete; contacts dedupe `-Merge` |
 | `import` | contacts import |
 | `edit-draft` | replacing draft text, removing draft attachments |
 | `rules` | rules create, enable/disable, rename, reorder, delete, run now |

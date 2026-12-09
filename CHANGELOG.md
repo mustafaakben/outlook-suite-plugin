@@ -2,6 +2,14 @@
 
 All notable changes to the Outlook Suite plugin. Versions follow [Semantic Versioning](https://semver.org/). The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.3.0] - 2026-12-09
+
+### Added
+- Mail: `outlook-snooze.ps1`, snooze for classic Outlook, which has none. Snooze marks the whole thread read, tags it `Snoozed` and forwards the email to your own address only with Delay Delivery, so it comes back to the top of the Inbox, unread, at the chosen time (`-Until`, `-Minutes`, or `-When LaterToday|Tomorrow|NextWeek`). The copy arrives as `Reminder: <subject>` with a first line `Reminder: <date and time>`, never mentions snoozing, and its Reply-To is the original sender, so a reply reaches them and not you. It sends without `-Confirm` because you are the only recipient; the script refuses to send a copy with any other recipient. `-Action List` shows waiting copies and `-Action Cancel` (gated) deletes one and removes the tag. Copies are recognised by an `X-Outlook-Suite-Snooze` header, not by their subject.
+
+### Notes
+- Opening a message that waits in the Outbox through the object model withdraws it from sending (found while testing: the first test copies stayed in the Outbox). Snooze reads the Outbox through a Table and tags the thread before it sends.
+
 ## [3.2.2] - 2026-11-02
 
 ### Added
