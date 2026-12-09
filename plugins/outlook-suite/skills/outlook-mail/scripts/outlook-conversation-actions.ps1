@@ -21,7 +21,7 @@ param(
 # Usage: .\outlook-conversation-actions.ps1 -EntryID "00000000..." -Action Status
 # Usage: .\outlook-conversation-actions.ps1 -EntryID "00000000..." -Action AlwaysMove -Folder "Archive/Newsletters" -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

@@ -36,7 +36,7 @@
 # Usage: .\outlook-draft-update.ps1 -EntryID "00000000..." -Subject "New subject" -AddAttachment .\a.pdf
 # Usage: .\outlook-draft-update.ps1 -EntryID "00000000..." -Body "Rewritten text" -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

@@ -29,7 +29,7 @@ param(
 # Usage: .\outlook-snooze.ps1 -Action List
 # Usage: .\outlook-snooze.ps1 -Action Cancel -EntryID "00000000..." -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 $SnoozePrefix = "Reminder: "
 # Internet header that marks a copy made by this script (how List and Cancel recognise it).
@@ -63,16 +63,16 @@ function Split-Categories($Item) {
 function Get-WaitingCopies {
     $out = @()
     foreach ($s in (Get-SearchStores -Namespace $Namespace)) {
-        $outbox = $null; try { $outbox = $s.GetDefaultFolder(4) } catch { }
+        $outbox = $null; try { $outbox = Invoke-ComMethod $s "GetDefaultFolder" @(4) } catch { }
         if (-not $outbox) { continue }
-        $t = $outbox.GetTable()
-        $t.Columns.RemoveAll()
-        foreach ($c in "EntryID", "Subject", "$SnoozeMarker/0x0000001F", "http://schemas.microsoft.com/mapi/proptag/0x3FEF0040", "http://schemas.microsoft.com/mapi/proptag/0x0E04001F") { [void]$t.Columns.Add($c) }
-        while (-not $t.EndOfTable) {
-            $row = $t.GetNextRow()
-            if ([string]$row.Item(3) -ne "1") { continue }
-            $at = $null; try { $at = ([datetime]$row.Item(4)).ToLocalTime() } catch { }
-            $out += [ordered]@{ Subject = [string]$row.Item(2); ReturnsAt = $at; To = [string]$row.Item(5); EntryID = [string]$row.Item(1); StoreID = $s.StoreID }
+        # Columns: 0 EntryID, 1 Subject, 2 snooze marker, 3 send time (UTC), 4 To.
+        $found = Read-FolderTable -Folder $outbox -Columns @("EntryID", "Subject", "$SnoozeMarker/0x0000001F",
+            "http://schemas.microsoft.com/mapi/proptag/0x3FEF0040", "http://schemas.microsoft.com/mapi/proptag/0x0E04001F")
+        $rows = $found.Rows
+        for ($i = 0; $i -lt $found.Total; $i++) {
+            if ([string]$rows[$i, 2] -ne "1") { continue }
+            $at = $null; try { $at = ([datetime]$rows[$i, 3]).ToLocalTime() } catch { }
+            $out += [ordered]@{ Subject = [string]$rows[$i, 1]; ReturnsAt = $at; To = [string]$rows[$i, 4]; EntryID = [string]$rows[$i, 0]; StoreID = (Get-ComProperty $s "StoreID") }
         }
     }
     return $out

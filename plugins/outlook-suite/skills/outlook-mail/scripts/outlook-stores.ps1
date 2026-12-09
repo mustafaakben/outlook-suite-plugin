@@ -10,7 +10,7 @@ param(
 # Usage: .\outlook-stores.ps1
 # Usage: .\outlook-stores.ps1 -TopFolders 15
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 $P = @{
     Size = "http://schemas.microsoft.com/mapi/proptag/0x0E080014"
@@ -20,13 +20,22 @@ $P = @{
 }
 $types = @{ 0 = "Exchange mailbox"; 1 = "Exchange delegate"; 2 = "Exchange public folders"; 3 = "Not Exchange (PST/IMAP/other)"; 4 = "Exchange additional mailbox" }
 function Get-Prop($acc, [string]$tag) { try { return $acc.PropertyAccessor.GetProperty($tag) } catch { return $null } }
+# Several properties in one call: on an online mailbox every separate read is a trip to the
+# server (120 ms or more each). A property the store does not have comes back as a negative
+# error code; sizes and quotas are never negative, so those read as $null, as Get-Prop gives.
+function Get-Props($acc, [string[]]$tags) {
+    try { $values = @($acc.PropertyAccessor.GetProperties($tags)) }
+    catch { return , @(foreach ($t in $tags) { Get-Prop $acc $t }) }
+    return , @(foreach ($v in $values) { if ($v -is [int] -and $v -lt 0) { $null } else { $v } })
+}
 function Format-Size($bytes) { if ($null -eq $bytes) { return "" }; $b = [double]$bytes; if ($b -ge 1GB) { "{0:N1} GB" -f ($b / 1GB) } elseif ($b -ge 1MB) { "{0:N1} MB" -f ($b / 1MB) } else { "{0:N0} KB" -f ($b / 1KB) } }
 
 try {
     $null = Connect-Outlook
     $default = $Namespace.DefaultStore.StoreID
     $list = @(foreach ($s in $Namespace.Stores) {
-        $size = Get-Prop $s $P.Size
+        $values = Get-Props $s @($P.Size, $P.SendQuota, $P.ReceiveQuota, $P.StorageLimit)
+        $size = $values[0]; $sq = $values[1]; $rq = $values[2]; $lim = $values[3]
         $file = ""; try { $file = $s.FilePath } catch { }
         $o = [ordered]@{
             Name = $s.DisplayName; Type = $types[[int]$s.ExchangeStoreType]; Default = ($s.StoreID -eq $default)
@@ -36,7 +45,6 @@ try {
             InstantSearch = $(try { [bool]$s.IsInstantSearchEnabled } catch { $false })
             Conversations = $(try { [bool]$s.IsConversationEnabled } catch { $false })
         }
-        $sq = Get-Prop $s $P.SendQuota; $rq = Get-Prop $s $P.ReceiveQuota; $lim = Get-Prop $s $P.StorageLimit
         if ($sq) { $o.SendQuota = Format-Size ([double]$sq * 1KB) }
         if ($rq) { $o.ReceiveQuota = Format-Size ([double]$rq * 1KB) }
         if ($lim) { $o.StorageLimit = Format-Size ([double]$lim * 1KB); if ($size) { $o.PercentUsed = [math]::Round(100 * [double]$size / ([double]$lim * 1KB), 1) } }

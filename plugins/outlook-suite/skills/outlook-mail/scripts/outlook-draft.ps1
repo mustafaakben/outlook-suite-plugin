@@ -30,7 +30,7 @@
 # Usage: .\outlook-draft.ps1 -To "a@x.com" -Subject "Hi" -HtmlFile ".\body.html" -Attachment ".\report.pdf"
 # Send it later: .\outlook-send-draft.ps1 -EntryID "<EntryID>" -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

@@ -41,7 +41,7 @@
 # Usage: .\outlook-reply.ps1 -DraftEntryID "<draft>" -Body "New wording" -Confirm
 # Usage: .\outlook-reply.ps1 -DraftEntryID "<draft>" -Send -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

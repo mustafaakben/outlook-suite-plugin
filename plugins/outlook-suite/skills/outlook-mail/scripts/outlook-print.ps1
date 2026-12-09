@@ -12,7 +12,7 @@ param(
 # Outward-facing action: previews unless -Confirm (alias -ConfirmPrint).
 # Usage: .\outlook-print.ps1 -EntryID "00000000..." -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

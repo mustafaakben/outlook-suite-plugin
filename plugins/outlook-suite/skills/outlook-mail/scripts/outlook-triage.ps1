@@ -53,7 +53,7 @@ param(
 # Usage: .\outlook-triage.ps1 tagged -All -Folder "Inbox/Projects"
 # Usage: .\outlook-triage.ps1 reply -Priority High -Copilot
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 $LastVerb = "http://schemas.microsoft.com/mapi/proptag/0x10810003"   # 102 reply, 103 reply all, 104 forward
 $FlagDue = "http://schemas.microsoft.com/mapi/id/{00062003-0000-0000-C000-000000000046}/81050040"
@@ -62,7 +62,8 @@ $CcMe = "http://schemas.microsoft.com/mapi/proptag/0x0058000B"
 $Keywords = '"urn:schemas-microsoft-com:office:office#Keywords"'
 $VerbNames = @{ 102 = "replied"; 103 = "replied all"; 104 = "forwarded" }
 
-function Split-List([string]$s) { return @($s -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+# A plain loop: this runs several times per email, where a pipeline costs about ten times more.
+function Split-List([string]$s) { return @(foreach ($part in ($s -split '[,;]')) { $part = $part.Trim(); if ($part) { $part } }) }
 
 # Body text for a batch: links as [URL-00N] (the same numbers outlook-read-body and outlook-links
 # use), invisible padding and runs of blank lines removed, cut at $Max characters (0 = no cap).
@@ -115,7 +116,8 @@ try {
 
     $null = Connect-Outlook
     $target = Resolve-OutlookFolder -Namespace $Namespace -Path $Folder
-    $me = [string]$Namespace.CurrentUser.Name
+    $me = $null   # your display name; asked for only when a row needs it (the address book takes 150 ms or more)
+    $storeId = Get-ComProperty $target "StoreID"; $folderPath = Get-ComProperty $target "FolderPath"
 
     # Everything Outlook can filter on goes into one indexed table query.
     $q = @()
@@ -132,17 +134,13 @@ try {
         $s = ConvertTo-DaslText $From
         $q += "(""urn:schemas:httpmail:fromname"" LIKE '%$s%' OR ""$($script:Prop.SenderSmtp)"" LIKE '%$s%')"
     }
-    $table = if ($q.Count) { $target.GetTable("@SQL=" + ($q -join " AND ")) } else { $target.GetTable() }
-    $table.Columns.RemoveAll()
+    $filter = if ($q.Count) { "@SQL=" + ($q -join " AND ") } else { "" }
     $cols = @($script:Prop.LongTermEntryID, "Subject", "SenderName", $script:Prop.SenderSmtp, "ReceivedTime",
         $script:Prop.MessageFlags, "urn:schemas:httpmail:displayto", "urn:schemas:httpmail:displaycc", "Categories",
         $script:Prop.FlagStatus, $FlagDue, $LastVerb, $script:CopilotProp.Score, $script:Prop.ConversationID, $script:Prop.Preview,
         $ToMe, $CcMe, $script:CopilotProp.Headline, $script:Prop.MessageID)
-    foreach ($c in $cols) { [void]$table.Columns.Add($c) }
-    $table.Sort("ReceivedTime", $true)
-    $rowCount = $table.GetRowCount()
-    $rows = $null
-    if ($rowCount -gt 0) { $rows = $table.GetArray($rowCount) }
+    $found = Read-FolderTable -Folder $target -Filter $filter -Columns $cols -SortBy "ReceivedTime"
+    $rowCount = $found.Total; $rows = $found.Rows
 
     # The rest (exact tags, replied state, Copilot priority) is checked on the rows.
     $now = Get-Date
@@ -163,6 +161,7 @@ try {
         $you = if ($rows[$i, 15]) { "To" } elseif ($rows[$i, 16]) { "CC" }
         elseif ($null -eq $rows[$i, 15]) {
             # Flags missing (some item types): fall back to the display names.
+            if ($null -eq $me) { $me = [string](Get-ComProperty (Get-ComProperty $Namespace "CurrentUser") "Name") }
             if ($toNames -contains $me) { "To" } elseif ($ccNames -contains $me) { "CC" } else { "" }
         } else { "" }
         $flagStatus = [int]$rows[$i, 9]
@@ -208,10 +207,10 @@ try {
     $shown = @($records | Select-Object -First $Limit)
     foreach ($r in $shown) {
         $r.Preview = Format-Preview $r.Preview 160
-        $r.WebLink = Get-MailWebLink -Namespace $Namespace -EntryID $r.EntryID -StoreID $target.StoreID
+        $r.WebLink = Get-MailWebLink -Namespace $Namespace -EntryID $r.EntryID -StoreID $storeId
         # Table text columns stop at 255 characters (long Message-IDs, e.g. Teams notices): read the item.
         if ($r.MessageID.Length -ge 255) {
-            try { $r.MessageID = [string]$Namespace.GetItemFromID($r.EntryID, $target.StoreID).PropertyAccessor.GetProperty($script:Prop.MessageID) } catch { }
+            try { $r.MessageID = [string]$Namespace.GetItemFromID($r.EntryID, $storeId).PropertyAccessor.GetProperty($script:Prop.MessageID) } catch { }
         }
     }
     if ($Copilot -or $IncludeBody) {
@@ -220,12 +219,12 @@ try {
             if ($Copilot) { $r.CopilotReason = ""; $r.SmartReplies = @() }
             if ($IncludeBody) { $r.Body = ""; $r.BodyTruncated = $false }
             $item = $null
-            try { $item = $Namespace.GetItemFromID($r.EntryID, $target.StoreID) } catch { continue }
+            try { $item = Invoke-ComMethod $Namespace "GetItemFromID" @($r.EntryID, $storeId) } catch { continue }
             if ($Copilot) {
                 try { $ci = Get-CopilotInsight $item; $r.CopilotReason = $ci.Reason; $r.SmartReplies = @($ci.SmartReplies) } catch { }
             }
             if ($IncludeBody) {
-                try { $b = Format-TriageBody ([string]$item.Body) $BodyChars; $r.Body = $b.Text; $r.BodyTruncated = $b.Truncated } catch { }
+                try { $b = Format-TriageBody ([string](Get-ComProperty $item "Body")) $BodyChars; $r.Body = $b.Text; $r.BodyTruncated = $b.Truncated } catch { }
             }
         }
     }
@@ -241,24 +240,23 @@ try {
     if ($From) { $filters += "from: '$From'" }
     if ($Subject) { $filters += "subject: '$Subject'" }
 
-    $summary = [ordered]@{
-        matched    = $matched
-        shown      = $shown.Count
-        unread     = @($records | Where-Object { $_.Unread }).Count
-        untagged   = @($records | Where-Object { $_.Categories.Count -eq 0 }).Count
-        notReplied = @($records | Where-Object { -not $_.Replied }).Count
-        copilotHigh = @($records | Where-Object { $_.CopilotPriority -eq "High" }).Count
-        flagged    = @($records | Where-Object { $_.Flag -eq "Flagged" }).Count
+    $summary = [ordered]@{ matched = $matched; shown = $shown.Count; unread = 0; untagged = 0; notReplied = 0; copilotHigh = 0; flagged = 0 }
+    foreach ($r in $records) {   # one pass; five filter pipelines took about 80 ms on 200 emails
+        if ($r.Unread) { $summary.unread++ }
+        if ($r.Categories.Count -eq 0) { $summary.untagged++ }
+        if (-not $r.Replied) { $summary.notReplied++ }
+        if ($r.CopilotPriority -eq "High") { $summary.copilotHigh++ }
+        if ($r.Flag -eq "Flagged") { $summary.flagged++ }
     }
 
     if ($Json) {
         $items = @(foreach ($r in $shown) { ConvertTo-JsonRecord $r })
-        Write-Json ([ordered]@{ view = $View; folder = $target.FolderPath; filters = $filters; sort = $sortBy; summary = $summary; items = $items })
+        Write-Json ([ordered]@{ view = $View; folder = $folderPath; filters = $filters; sort = $sortBy; summary = $summary; items = $items })
         exit 0
     }
 
     Write-Host "=== OUTLOOK TRIAGE: $View ===" -ForegroundColor Cyan
-    Write-Host "Folder: $($target.FolderPath)"
+    Write-Host "Folder: $folderPath"
     Write-Host "Filters: $($filters -join ' | ')" -ForegroundColor Gray
     Write-Host ""
     $group = $null; $n = 0

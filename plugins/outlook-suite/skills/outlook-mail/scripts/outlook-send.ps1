@@ -28,7 +28,7 @@
 # first; nothing is sent if any name is unknown.
 # Usage: .\outlook-send.ps1 -To "a@x.com" -Subject "Hello" -Body "Message" -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

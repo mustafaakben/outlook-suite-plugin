@@ -28,7 +28,7 @@ param(
 # Usage: .\outlook-smart-reply.ps1 -EntryID "00000000..."
 # Usage: .\outlook-smart-reply.ps1 -EntryID "00000000..." -Use 1 -ReplyAll
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     if ($Use -gt 0) {
@@ -71,20 +71,21 @@ try {
     $hits = New-Object System.Collections.Generic.List[object]
     foreach ($r in $result.Records) {
         if ($hits.Count -ge $Limit) { break }
-        try { $item = $Namespace.GetItemFromID($r.EntryID, $r.StoreID) } catch { continue }
-        $sugg = @((Get-CopilotInsight $item).SmartReplies)
+        try { $item = Invoke-ComMethod $Namespace "GetItemFromID" @($r.EntryID, $r.StoreID) } catch { continue }
+        $sugg = @(Get-CopilotSmartReplies $item)
         if ($sugg.Count -eq 0) { continue }
         $hits.Add([ordered]@{ EntryID = $r.EntryID; Date = $r.Date; From = $r.From; Subject = $r.Subject; Unread = $r.Unread; SmartReplies = $sugg })
     }
     $scanned = $result.Records.Count
+    $folderPath = Get-ComProperty $target "FolderPath"
 
     if ($Json) {
         $items = @(foreach ($h in $hits) { ConvertTo-JsonRecord $h })
-        Write-Json ([ordered]@{ folder = $target.FolderPath; scanned = $scanned; matched = $result.Total; count = $items.Count; items = $items })
+        Write-Json ([ordered]@{ folder = $folderPath; scanned = $scanned; matched = $result.Total; count = $items.Count; items = $items })
         exit 0
     }
     Write-Host "=== SMART REPLIES ===" -ForegroundColor Cyan
-    Write-Host "Folder: $($target.FolderPath)"
+    Write-Host "Folder: $folderPath"
     Write-Host "Filters: since $(Format-MailDate $range[0])$(if ($UnreadOnly) { ' | unread' })$(if ($From) { " | from: '$From'" })$(if ($Subject) { " | subject: '$Subject'" })" -ForegroundColor Gray
     Write-Host ""
     $n = 0

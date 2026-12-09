@@ -23,7 +23,7 @@ param(
 # Rename, Move, Delete, Empty and MarkAllRead are gated: preview unless -Confirm.
 # Exchange does not let scripts permanently delete folders that are already in Deleted Items.
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 function Get-FolderPathShort($f) { return ($f.FolderPath -replace '^\\\\', '') -replace '\\', '/' }
 

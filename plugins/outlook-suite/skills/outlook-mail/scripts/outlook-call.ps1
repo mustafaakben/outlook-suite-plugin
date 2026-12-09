@@ -31,7 +31,7 @@ function ConvertTo-ArgToken($t) {
 # Rebuild a PowerShell argument line from $args, keeping parameter names, switches,
 # "-Name:value" pairs, booleans, numbers and arrays exactly as typed.
 function ConvertTo-ArgLine([object[]]$tokens) {
-    $parts = New-Object System.Collections.Generic.List[string]
+    $parts = [System.Collections.Generic.List[string]]::new()
     for ($i = 0; $i -lt $tokens.Count; $i++) {
         $t = $tokens[$i]
         if ($t -is [string] -and $t -match '^-[A-Za-z][A-Za-z0-9_]*:$' -and $i + 1 -lt $tokens.Count) {
@@ -43,37 +43,49 @@ function ConvertTo-ArgLine([object[]]$tokens) {
     return ($parts -join ' ')
 }
 
+# .NET file checks here, not Test-Path / Join-Path / Get-ChildItem: the first of those cmdlets in a
+# fresh PowerShell costs about 25 ms, on every call.
 function Resolve-ScriptPath([string]$name) {
-    if (Test-Path -LiteralPath $name) { return (Resolve-Path -LiteralPath $name).Path }
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($name)
+    if ([IO.File]::Exists($full)) { return $full }
     $n = $name
     if ($n -notlike "*.ps1") { $n = "$n.ps1" }
     if ($n -notlike "outlook-*") { $n = "outlook-$n" }
-    $p = Join-Path $here $n
-    if (Test-Path -LiteralPath $p) { return $p }
+    $p = "$here\$n"
+    if ([IO.File]::Exists($p)) { return $p }
     # Calendar, contacts, tasks and notes scripts live in the sibling skills.
-    $skills = Split-Path (Split-Path $here -Parent) -Parent
-    foreach ($d in Get-ChildItem -LiteralPath $skills -Directory -Filter "outlook-*") {
-        $p = Join-Path $d.FullName "scripts\$n"
-        if (Test-Path -LiteralPath $p) { return $p }
+    $skills = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($here))
+    foreach ($d in [IO.Directory]::GetDirectories($skills, "outlook-*")) {
+        $p = "$d\scripts\$n"
+        if ([IO.File]::Exists($p)) { return $p }
     }
     throw "Unknown script '$name'. Scripts live in $here and the sibling outlook-* skills."
 }
 
-function Send-HostRequest($request, [int]$timeoutMs) {
-    $client = New-Object System.IO.Pipes.NamedPipeClientStream(".", $pipeName,
+# Sends one request line (JSON text) and returns the host's answer line (JSON text).
+function Send-HostLine([string]$json, [int]$timeoutMs) {
+    $client = [System.IO.Pipes.NamedPipeClientStream]::new(".", $pipeName,
         [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::CurrentUserOnly)
     try {
         $client.Connect($timeoutMs)
-        $utf8 = New-Object System.Text.UTF8Encoding($false)
-        $writer = New-Object System.IO.StreamWriter($client, $utf8, 65536, $true)
-        $reader = New-Object System.IO.StreamReader($client, $utf8, $false, 65536, $true)
-        $writer.WriteLine(($request | ConvertTo-Json -Depth 6 -Compress))
+        $utf8 = [System.Text.UTF8Encoding]::new($false)
+        $writer = [System.IO.StreamWriter]::new($client, $utf8, 65536, $true)
+        $reader = [System.IO.StreamReader]::new($client, $utf8, $false, 65536, $true)
+        $writer.WriteLine($json)
         $writer.Flush()
         $line = $reader.ReadLine()
         if (-not $line) { throw "empty response from host" }
-        return ($line | ConvertFrom-Json)
+        return $line
     } finally { $client.Dispose() }
 }
+
+# Request and answer as objects (ping, stop and batch).
+function Send-HostRequest($request, [int]$timeoutMs) {
+    return ((Send-HostLine ($request | ConvertTo-Json -Depth 6 -Compress) $timeoutMs) | ConvertFrom-Json)
+}
+
+# A JSON string literal for $s, quotes and escapes included.
+function ConvertTo-JsonText([string]$s) { return [System.Text.Json.JsonSerializer]::Serialize($s, [string]) }
 
 function Test-HostPipe { return [System.IO.Directory]::GetFiles("\\.\pipe\") -contains "\\.\pipe\$pipeName" }
 
@@ -89,11 +101,16 @@ function Start-OutlookHost {
     return $false
 }
 
-function Invoke-ViaHost($request) {
+# Throws when the host cannot be used; starts it when it is not running.
+function Assert-HostAvailable {
     if (-not $canUseHost) { throw "the host needs PowerShell 7 (pwsh)" }
     if (-not (Test-HostPipe)) {
         if (-not (Start-OutlookHost)) { throw "host did not start" }
     }
+}
+
+function Invoke-ViaHost($request) {
+    Assert-HostAvailable
     # Connect waits while the host is busy with another request (queue).
     return Send-HostRequest $request 180000
 }
@@ -119,7 +136,7 @@ if ($first -eq "--batch") {
     $file = [string]$args[1]
     $items = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
     $batch = @(foreach ($i in $items) {
-        @{ path = (Resolve-ScriptPath $i.script); argline = [string]$i.args; cwd = (Get-Location).Path }
+        @{ path = (Resolve-ScriptPath $i.script); argline = [string]$i.args; cwd = $PWD.Path }
     })
     $resp = Invoke-ViaHost @{ batch = $batch }
     $n = 0
@@ -132,11 +149,17 @@ if ($first -eq "--batch") {
 }
 
 $path = Resolve-ScriptPath $first
-$argLine = ConvertTo-ArgLine @($args | Select-Object -Skip 1)
-$request = @{ path = $path; argline = $argLine; cwd = (Get-Location).Path }
+$rest = @(); if ($args.Count -gt 1) { $rest = @($args[1..($args.Count - 1)]) }   # everything after the script name
+$argLine = ConvertTo-ArgLine $rest
 
+# The usual single call builds and reads its JSON with .NET, not ConvertTo-Json / ConvertFrom-Json:
+# the first cmdlet in a fresh PowerShell costs about 25 ms, and this path calls none.
 try {
-    $resp = Invoke-ViaHost $request
+    Assert-HostAvailable
+    $requestJson = '{"path":' + (ConvertTo-JsonText $path) + ',"argline":' + (ConvertTo-JsonText $argLine) + ',"cwd":' + (ConvertTo-JsonText $PWD.Path) + '}'
+    $answer = [System.Text.Json.JsonDocument]::Parse((Send-HostLine $requestJson 180000)).RootElement
+    $output = $answer.GetProperty("output").GetString()
+    $exitCode = $answer.GetProperty("exitCode").GetInt32()
 } catch {
     # Fallback: run directly in this shell (silently on 5.1, where that is the normal path).
     if ($canUseHost) { Write-Host "(host unavailable: $($_.Exception.Message); running directly)" -ForegroundColor DarkGray }
@@ -144,5 +167,5 @@ try {
     Invoke-Expression "& '$($path.Replace("'", "''"))' $argLine"
     exit ([int]$global:LASTEXITCODE)
 }
-if ($resp.output) { Write-Output $resp.output }
-exit ([int]$resp.exitCode)
+if ($output) { $output }
+exit $exitCode

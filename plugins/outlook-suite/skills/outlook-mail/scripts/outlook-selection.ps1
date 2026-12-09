@@ -12,7 +12,7 @@ param(
 # Usage: .\outlook-selection.ps1
 # Usage: .\outlook-selection.ps1 -Body
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

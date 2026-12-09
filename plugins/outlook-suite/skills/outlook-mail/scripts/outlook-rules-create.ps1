@@ -76,7 +76,7 @@ param(
 # Usage: .\outlook-rules-create.ps1 -Name "Boss" -FromAddress "boss@x.com" -AssignCategory "!Urgent" -ExceptSubjectContains "FYI" -Confirm
 # Usage: .\outlook-rules-create.ps1 -Name "Cc archive" -SendRule -SubjectContains "[client]" -CcTo "archive@x.com" -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 # Always returns a string array (the comma stops PowerShell from unrolling a one-item array to
 # a plain string; Outlook's Text/Categories properties need an array).

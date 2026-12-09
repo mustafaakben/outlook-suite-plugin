@@ -14,7 +14,7 @@ param(
 # Usage: .\outlook-delete.ps1 -EntryID "00000000..." -Confirm
 # Usage: .\outlook-delete.ps1 -EntryID "00000000..." -Permanent -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

@@ -29,13 +29,14 @@ param(
 # Usage: .\outlook-priority.ps1 -Days 1 -AllFolders            # all received mail, not only the Inbox
 # Usage: .\outlook-priority.ps1 -Category "@Action" -Priority High,Normal -Json
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 $LastVerb = "http://schemas.microsoft.com/mapi/proptag/0x10810003"   # 102 reply, 103 reply all, 104 forward
 $Keywords = '"urn:schemas-microsoft-com:office:office#Keywords"'
 $Levels = @("High", "Normal", "Low", "None")
 
-function Split-List([string]$s) { return @($s -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+# A plain loop: this runs once per email, where a pipeline costs about ten times more.
+function Split-List([string]$s) { return @(foreach ($part in ($s -split '[,;]')) { $part = $part.Trim(); if ($part) { $part } }) }
 
 try {
     if ($Unread -and $Read) { throw "-Unread and -Read cannot be used together." }
@@ -64,7 +65,7 @@ try {
         $folderLabel = "all received mail ($($folders.Count) folders; not Sent, Drafts, Deleted, Junk, Outbox)"
     } else {
         $target = Resolve-OutlookFolder -Namespace $Namespace -Path $Folder
-        $folders = @($target); $folderLabel = $target.FolderPath
+        $folders = @($target); $folderLabel = Get-ComProperty $target "FolderPath"
     }
 
     $q = @()
@@ -84,15 +85,14 @@ try {
         $script:Prop.MessageFlags, "Categories", $LastVerb, $script:CopilotProp.Score, $script:CopilotProp.Headline,
         $script:Prop.ConversationID, $script:Prop.MessageID)
 
+    $filter = if ($q.Count) { "@SQL=" + ($q -join " AND ") } else { "" }
     $list = New-Object System.Collections.Generic.List[object]
     foreach ($target in $folders) {
-        $table = if ($q.Count) { $target.GetTable("@SQL=" + ($q -join " AND ")) } else { $target.GetTable() }
-        $table.Columns.RemoveAll()
-        foreach ($c in $cols) { [void]$table.Columns.Add($c) }
-        $rowCount = $table.GetRowCount()
+        $found = Read-FolderTable -Folder $target -Filter $filter -Columns $cols
+        $rowCount = $found.Total; $rows = $found.Rows
         if ($rowCount -eq 0) { continue }
-        $rows = $table.GetArray($rowCount)
-        $folderPath = ($target.FolderPath -replace '^\\\\[^\\]+\\', '') -replace '\\', '/'
+        $storeId = Get-ComProperty $target "StoreID"   # read once per folder, not once per email
+        $folderPath = ((Get-ComProperty $target "FolderPath") -replace '^\\\\[^\\]+\\', '') -replace '\\', '/'
         for ($i = 0; $i -lt $rowCount; $i++) {
             $tags = @(Split-List ([string]$rows[$i, 6]))
             if ($wantTags.Count -and -not ($tags | Where-Object { $_ -in $wantTags })) { continue }
@@ -107,7 +107,7 @@ try {
                 ConversationID  = $(if ($conv -is [byte[]]) { ConvertTo-HexId $conv } else { "" })
                 MessageID       = [string]$rows[$i, 11]
                 WebLink         = ""          # filled for the rows shown
-                StoreID         = $target.StoreID
+                StoreID         = $storeId
                 CopilotPriority = $prio
                 Date            = [datetime]$rows[$i, 4]
                 From            = $(if ($smtp -and $smtp -ne $name) { "$name <$smtp>" } else { $name })
@@ -126,18 +126,16 @@ try {
     # Rank: High, Normal, Low, not scored; newest first inside each level.
     $rank = @{ "High" = 0; "Normal" = 1; "Low" = 2; "" = 3 }
     $records = @($list.ToArray() | Sort-Object { $_.Date } -Descending)
-    $records = @(for ($r = 0; $r -le 3; $r++) { $records | Where-Object { $rank[$_.CopilotPriority] -eq $r } })
-    $counts = [ordered]@{
-        High   = @($records | Where-Object { $_.CopilotPriority -eq "High" }).Count
-        Normal = @($records | Where-Object { $_.CopilotPriority -eq "Normal" }).Count
-        Low    = @($records | Where-Object { $_.CopilotPriority -eq "Low" }).Count
-        None   = @($records | Where-Object { -not $_.CopilotPriority }).Count
-    }
+    # One pass into four buckets (eight filter pipelines took about 100 ms on 200 emails).
+    $buckets = @(foreach ($level in 0..3) { , (New-Object System.Collections.Generic.List[object]) })
+    foreach ($rec in $records) { $buckets[$rank[$rec.CopilotPriority]].Add($rec) }
+    $records = @(foreach ($bucket in $buckets) { $bucket })
+    $counts = [ordered]@{ High = $buckets[0].Count; Normal = $buckets[1].Count; Low = $buckets[2].Count; None = $buckets[3].Count }
     $shown = if ($Summary) { @() } else { @($records | Select-Object -First $Limit) }
     Add-MailListLinks -Namespace $Namespace -Records $shown
     if ($Why) {
         foreach ($r in $shown) {
-            try { $r.CopilotReason = (Get-CopilotInsight ($Namespace.GetItemFromID($r.EntryID))).Reason } catch { }
+            try { $r.CopilotReason = (Get-CopilotInsight (Invoke-ComMethod $Namespace "GetItemFromID" @($r.EntryID))).Reason } catch { }
         }
     }
 

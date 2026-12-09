@@ -10,7 +10,7 @@ param(
 # Usage: .\outlook-import-msg.ps1 -Path "C:\Mail\note.msg" -Folder "Archive/Imported"
 # Usage: .\outlook-import-msg.ps1 -Path "C:\Mail\*.msg"
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

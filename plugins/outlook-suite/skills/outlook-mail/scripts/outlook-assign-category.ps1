@@ -14,7 +14,7 @@ param(
 # Usage: .\outlook-assign-category.ps1 -EntryID "00000000..." -Category "@Action"
 # Usage: .\outlook-assign-category.ps1 -EntryID "00000000..." -Category "@Action","Project X"
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

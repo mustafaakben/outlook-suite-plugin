@@ -21,7 +21,7 @@ param(
 #   OpenOptions  open Outlook's Junk E-mail Options window for the user
 # Usage: .\outlook-junk.ps1 -Action BlockSender -EntryID "00000000..." -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

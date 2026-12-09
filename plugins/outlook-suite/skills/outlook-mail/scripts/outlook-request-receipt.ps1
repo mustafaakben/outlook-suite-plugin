@@ -21,7 +21,7 @@
 # (default: read receipt). Outward-facing: previews unless -Confirm.
 # Usage: .\outlook-request-receipt.ps1 -To "a@x.com" -Subject "Hi" -Body "text" -ReadReceipt -DeliveryReceipt -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

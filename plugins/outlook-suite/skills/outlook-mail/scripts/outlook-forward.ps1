@@ -29,7 +29,7 @@
 # Usage: .\outlook-forward.ps1 -EntryID "00000000..." -To "colleague@x.com" -Body "FYI, see below."
 # Usage: .\outlook-forward.ps1 -EntryID "00000000..." -To "colleague@x.com" -Send -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

@@ -36,7 +36,7 @@ param(
 # Usage: .\outlook-search-advanced.ps1 -Subject "budget" -WholeMailbox -Days 365
 # Usage: .\outlook-search-advanced.ps1 -From "jane" -Folders "Inbox;Archive" -IncludeSubfolders -HasAttachment
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

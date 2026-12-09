@@ -11,7 +11,7 @@ param(
 # Outward-facing: previews unless -Confirm.
 # Usage: .\outlook-send-draft.ps1 -EntryID "00000000..." -Confirm
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 try {
     $null = Connect-Outlook

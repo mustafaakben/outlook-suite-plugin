@@ -17,7 +17,7 @@ param(
 # Usage: .\outlook-attachment-save.ps1 -EntryID "00000000..." -Path "C:\Downloads"
 # Usage: .\outlook-attachment-save.ps1 -EntryID "00000000..." -AttachmentIndex 2
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 if (-not $Path) { $Path = Join-Path ([Environment]::GetFolderPath("UserProfile")) "Downloads" }
 
 $PR_CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
@@ -26,15 +26,17 @@ $PR_HIDDEN = "http://schemas.microsoft.com/mapi/proptag/0x7FFE000B"
 try {
     $null = Connect-Outlook
     $email = Get-OutlookItem -Namespace $Namespace -EntryID $EntryID -StoreID $StoreID -Index $Index -Days $Days
-    $html = ""; try { $html = $email.HTMLBody } catch { }
+    $html = ""; try { $html = Get-ComProperty $email "HTMLBody" } catch { }
 
-    $list = @(for ($i = 1; $i -le $email.Attachments.Count; $i++) {
-        $att = $email.Attachments.Item($i)
+    $attachments = @(Get-ComItems (Get-ComProperty $email "Attachments"))
+    $list = @(for ($i = 1; $i -le $attachments.Count; $i++) {
+        $att = $attachments[$i - 1]
+        $properties = Get-ComProperty $att "PropertyAccessor"
         $cid = $null; $hidden = $false
-        try { $cid = $att.PropertyAccessor.GetProperty($PR_CONTENT_ID) } catch { }
-        try { $hidden = [bool]$att.PropertyAccessor.GetProperty($PR_HIDDEN) } catch { }
+        try { $cid = Invoke-ComMethod $properties "GetProperty" @($PR_CONTENT_ID) } catch { }
+        try { $hidden = [bool](Invoke-ComMethod $properties "GetProperty" @($PR_HIDDEN)) } catch { }
         $inline = $hidden -or ($cid -and $html -match [regex]::Escape("cid:$cid"))
-        [ordered]@{ Index = $i; FileName = $att.FileName; SizeKB = [math]::Round($att.Size / 1KB, 1); Inline = [bool]$inline; Saved = $null }
+        [ordered]@{ Index = $i; FileName = (Get-ComProperty $att "FileName"); SizeKB = [math]::Round((Get-ComProperty $att "Size") / 1KB, 1); Inline = [bool]$inline; Saved = $null }
     })
 
     if ($AttachmentIndex -gt $list.Count) {
@@ -56,7 +58,7 @@ try {
     }
 
     $rec = ConvertTo-MailRecord $email
-    if ($Json) { Write-Json ([ordered]@{ EntryID = $email.EntryID; Subject = $email.Subject; Folder = $Path; Attachments = $list }); exit 0 }
+    if ($Json) { Write-Json ([ordered]@{ EntryID = $rec.EntryID; Subject = $rec.Subject; Folder = $Path; Attachments = $list }); exit 0 }
 
     Write-Host "=== ATTACHMENTS ===" -ForegroundColor Cyan
     Write-Host "EntryID: $($rec.EntryID)"

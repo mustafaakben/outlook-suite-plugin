@@ -18,7 +18,7 @@ param(
 # Usage: .\outlook-save-as.ps1 -EntryID "00000000..."
 # Usage: .\outlook-save-as.ps1 -EntryID "00000000..." -Format txt -Path "C:\Temp\mail.txt"
 
-. (Join-Path $PSScriptRoot "_common.ps1")
+. "$PSScriptRoot\_common.ps1"
 
 $formats = @{
     "txt" = @(0, ".txt"); "rtf" = @(1, ".rtf"); "template" = @(2, ".oft"); "msg" = @(3, ".msg")
