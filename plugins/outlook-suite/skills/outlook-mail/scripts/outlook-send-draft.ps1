@@ -23,9 +23,9 @@ try {
         if (-not $Json) { Approve-Action -Action "send" -Confirmed $false -What "sending" | Out-Null }
         exit 0
     }
-    $summary = $mail
+    $summary = Get-ComposeSummary -Mail $mail -Sent   # read before Send(): Outlook invalidates the item
     $mail.Send()
-    Write-ComposeSummary -Mail $summary -Title "SENT" -Json:$Json -Action "send"
+    Write-ComposeSummary -Summary $summary -Title "SENT" -Json:$Json -Action "send"
 }
 catch {
     Stop-WithError $_

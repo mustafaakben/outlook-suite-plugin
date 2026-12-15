@@ -2,6 +2,11 @@
 
 All notable changes to the Outlook Suite plugin. Versions follow [Semantic Versioning](https://semver.org/). The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+- Mail: the result of a sent message showed an empty Subject, To, CC, From and Format, and no preview (`outlook-send.ps1`, `outlook-send-as.ps1`, `outlook-schedule-send.ps1`, `outlook-voting.ps1`, `outlook-request-receipt.ps1`, `outlook-reply.ps1 -Send`, `outlook-forward.ps1 -Send`, `outlook-send-draft.ps1`). Outlook invalidates an item once it is sent, and the summary was read afterwards. The new `Get-ComposeSummary` reads it before `Send()`; `Write-ComposeSummary -Summary` prints that record. A sent result has no EntryID or WebLink, which belonged to the draft.
+
 ## [3.3.0] - 2026-12-09
 
 ### Added

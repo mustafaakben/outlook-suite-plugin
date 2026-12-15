@@ -1330,9 +1330,9 @@ function Invoke-NewMail {
             try { $null = Invoke-ComMethod $mail "Close" @(1) } catch { }   # olDiscard
             return
         }
-        $summaryMail = $mail
+        $summary = Get-ComposeSummary -Mail $mail -Sent   # read before Send(): Outlook invalidates the item
         $mail.Send()
-        Write-ComposeSummary -Mail $summaryMail -Title "SENT" -Json:([bool]$P.Json) -Action $Action -Next "Find it in Sent Items: outlook-find.ps1 -Folder Sent -Days 1"
+        Write-ComposeSummary -Summary $summary -Title "SENT" -Json:([bool]$P.Json) -Action $Action -Next "Find it in Sent Items: outlook-find.ps1 -Folder Sent -Days 1"
         return
     }
     $mail.Save()
@@ -1340,17 +1340,18 @@ function Invoke-NewMail {
     Write-ComposeSummary -Mail $mail -Title "DRAFT SAVED" -Json:([bool]$P.Json) -Action $Action -Next $(if ($Next) { $Next } else { "Review in Drafts; send with outlook-send-draft.ps1 -EntryID <EntryID> -Confirm" })
 }
 
-# Text summary of a composed message (draft or about to send).
-function Write-ComposeSummary {
-    param($Mail, [string]$Title, [string]$Original = "", [switch]$Json, [string]$Action = "", [string]$Next = "")
+# Read a composed message into a summary record. Senders must call this BEFORE Send(): Outlook
+# invalidates the item once it is sent, and every property read afterwards comes back empty.
+# -Sent leaves out the EntryID and WebLink, which belong to the draft and stop working after sending.
+function Get-ComposeSummary {
+    param($Mail, [switch]$Sent)
     $att = @(); foreach ($a in (Get-ComItems (Get-ComProperty $Mail "Attachments"))) { $att += Get-ComProperty $a "FileName" }
-    $preview = Format-Preview (Get-ComProperty $Mail "Body") 300
     $o = [ordered]@{
-        Result = $Title; Action = $Action; EntryID = (Get-ComProperty $Mail "EntryID"); Subject = (Get-ComProperty $Mail "Subject")
+        Result = ""; Action = ""; EntryID = $(if ($Sent) { $null } else { Get-ComProperty $Mail "EntryID" }); Subject = (Get-ComProperty $Mail "Subject")
         To = (Get-ComProperty $Mail "To"); CC = (Get-ComProperty $Mail "CC"); BCC = (Get-ComProperty $Mail "BCC")
         From = (Get-ComProperty (Get-ComProperty $Mail "SendUsingAccount") "SmtpAddress")
         Format = @{ 1 = "text"; 2 = "html"; 3 = "rtf" }[[int](Get-ComProperty $Mail "BodyFormat")]
-        Attachments = $att; Preview = $preview
+        Attachments = $att; Preview = (Format-Preview (Get-ComProperty $Mail "Body") 300)
     }
     # A read that returned nothing becomes a plain $null; Windows PowerShell 5.1 would write it as {} in JSON.
     foreach ($k in @($o.Keys)) { if ($null -eq $o[$k]) { $o[$k] = $null } }
@@ -1361,6 +1362,17 @@ function Write-ComposeSummary {
     }
     $deferred = Get-ComProperty $Mail "DeferredDeliveryTime"
     if ($deferred -and ([datetime]$deferred).Year -lt 4500) { $o.SendAt = Format-MailDateIso $deferred }
+    return $o
+}
+
+# Text summary of a composed message (draft or about to send). Pass -Mail for an item that still
+# exists, or -Summary (from Get-ComposeSummary, read before Send()) for one that was just sent.
+function Write-ComposeSummary {
+    param($Mail, [string]$Title, [string]$Original = "", [switch]$Json, [string]$Action = "", [string]$Next = "", $Summary = $null)
+    $o = if ($null -ne $Summary) { $Summary } else { Get-ComposeSummary -Mail $Mail }
+    $o.Result = $Title; $o.Action = $Action
+    $att = @($o.Attachments | Where-Object { $_ }); $preview = $o.Preview
+    $deferred = $o.SendAt
     if ($Original) { $o.InReplyTo = $Original }
     if ($Json) { Write-Json $o; return }
     Write-Host "=== $Title ===" -ForegroundColor Green

@@ -81,9 +81,9 @@ try {
             if (-not $Json) { Approve-Action -Action "send" -Confirmed $false -What "sending" | Out-Null }
             exit 0
         }
-        $summary = $mail
+        $summary = Get-ComposeSummary -Mail $mail -Sent   # read before Send(): Outlook invalidates the item
         $mail.Send()
-        Write-ComposeSummary -Mail $summary -Title "FORWARD SENT" -Original $original -Json:$Json -Action "forward"
+        Write-ComposeSummary -Summary $summary -Title "FORWARD SENT" -Original $original -Json:$Json -Action "forward"
         exit 0
     }
     $mail.Save()
