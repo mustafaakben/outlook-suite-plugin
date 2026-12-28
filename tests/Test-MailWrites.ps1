@@ -104,7 +104,13 @@ try {
     $r = Run "outlook-print.ps1" @("-EntryID", $id)
     Check "print previews without -Confirm" ($r.Exit -eq 0 -and $r.Out -match "PREVIEW ONLY")
     $r = Run "outlook-recall.ps1" @("-EntryID", $id, "-DeleteUnread")
-    $it = Item $id; Check "recall -DeleteUnread previews without -Confirm" ($r.Exit -eq 0 -and $r.Out -match "PREVIEW ONLY" -and $it)
+    $it = Item $id; Check "recall -DeleteUnread refuses an email that is not in Sent Items" ($r.Exit -eq 1 -and $r.Out -match "Sent Items" -and $it)
+
+    # In Deleted Items a plain delete would be permanent, so it is refused; then back to Drafts.
+    $r = Run "outlook-delete.ps1" @("-EntryID", $id, "-Confirm")
+    $it = Item $id; Check "delete refuses an email already in Deleted Items" ($r.Exit -eq 1 -and $it)
+    $r = Run "outlook-move.ps1" @("-EntryID", $id, "-Folder", "Drafts", "-Json")
+    $id = ($r.Out | ConvertFrom-Json).EntryID
 
     # Delete: preview, then confirm, then the global switch
     $r = Run "outlook-delete.ps1" @("-EntryID", $id)

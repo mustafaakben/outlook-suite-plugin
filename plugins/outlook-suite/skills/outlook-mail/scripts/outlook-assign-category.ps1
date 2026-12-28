@@ -1,3 +1,4 @@
+[CmdletBinding(PositionalBinding = $false)]   # a stray argument fails instead of landing in another parameter
 param(
     [string]$EntryID = "",
     [string]$StoreID = "",
@@ -12,7 +13,7 @@ param(
 # Categories not in your master list still work; create them with outlook-create-category.ps1
 # to give them a color.
 # Usage: .\outlook-assign-category.ps1 -EntryID "00000000..." -Category "@Action"
-# Usage: .\outlook-assign-category.ps1 -EntryID "00000000..." -Category "@Action","Project X"
+# Usage: .\outlook-assign-category.ps1 -EntryID "00000000..." -Category "@Action,Project X"
 
 . "$PSScriptRoot\_common.ps1"
 

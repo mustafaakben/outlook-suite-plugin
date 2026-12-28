@@ -29,7 +29,7 @@ Action scripts take `-EntryID` (preferred, from `outlook-tasks-list.ps1`). `-Ind
 
 ## Confirmation
 
-`outlook-tasks-delete.ps1`, `outlook-tasks-assign.ps1` and the actions of `outlook-tasks-triage.ps1` only preview what they would do unless you pass `-Confirm` (exit code 0, "PREVIEW ONLY"). Assigning sends a task request email, so it follows the `send` setting; delete follows `delete`; triage follows `bulk` and also needs the `-Plan` code from its preview. See "Confirmation" in the outlook-mail SKILL.md for turning this off per shell or per user. Create, update and complete change only your own items and run directly.
+`outlook-tasks-delete.ps1`, `outlook-tasks-assign.ps1` and the actions of `outlook-tasks-triage.ps1` only preview what they would do unless you pass `-Confirm` (exit code 0, "PREVIEW ONLY"). Assigning sends a task request email, so it follows the `send` setting; delete follows `delete`; triage follows `bulk` and also needs the `-Plan` code from its preview. See "Confirmation" in the outlook-mail SKILL.md for turning this off per shell or per user. Create, update and complete run directly, except that updating or completing a task other people are on (assigned by or to someone, or with completion reports) can email them, so it previews unless `-Confirm`.
 
 ## outlook-agenda.ps1
 
@@ -168,6 +168,7 @@ Change any of a task's fields; only the fields you pass change. Target with `-En
 | `-Reminder` / `-ClearReminder` | datetime / switch | Set or remove the reminder |
 | `-Categories` | string | Replace categories (`""` clears) |
 | `-IncludeCompleted` | switch | Let `-Index` count completed tasks too |
+| `-Confirm` | switch | Needed only for a task shared with other people (assigned, or with completion reports), which previews without it |
 | `-Json` | switch | The task as JSON with a `Changes` object |
 
 ```powershell
@@ -178,7 +179,7 @@ Change any of a task's fields; only the fields you pass change. Target with `-En
 
 ## outlook-tasks-complete.ps1
 
-Mark a task complete (`-EntryID`, `-Index` or exact `-Subject`). Given the EntryID of a flagged email from `outlook-tasks-list.ps1 -Flagged`, it marks that email's flag complete instead. Completing an already completed task is reported, not an error. `-Json` available.
+Mark a task complete (`-EntryID`, `-Index` or exact `-Subject`). Given the EntryID of a flagged email from `outlook-tasks-list.ps1 -Flagged`, it marks that email's flag complete instead. Completing an already completed task is reported, not an error. A task shared with other people previews unless `-Confirm`. `-Json` available.
 
 ```powershell
 & "./scripts/outlook-tasks-complete.ps1" -EntryID "00000000..."

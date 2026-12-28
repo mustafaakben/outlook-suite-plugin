@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$Search = "",
     [switch]$AllStores,
@@ -216,7 +217,7 @@ try {
                 if ($g.Detail.NotesAppended) { Write-Host "  notes: $($g.Detail.NotesAppended) appended under a divider" -ForegroundColor Gray }
                 if ($g.Detail.CannotCarry.Count) { Write-Host "  not carried over: $($g.Detail.CannotCarry -join '; ')" -ForegroundColor DarkYellow }
             }
-            foreach ($g in @($reportOnly) + @($nameGroups)) {
+            foreach ($g in ($reportOnly.ToArray() + $nameGroups.ToArray())) {
                 $n++
                 Write-Host ""
                 Write-Host "Group $n (report only: $($g.Reason)):" -ForegroundColor DarkGray

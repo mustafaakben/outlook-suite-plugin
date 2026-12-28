@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [Alias("Folder")]
     [string]$Folders = "",
@@ -20,7 +21,7 @@ param(
     [switch]$Flagged,
     [ValidateSet("", "Low", "Normal", "High")]
     [string]$Importance = "",
-    [string]$Category = "",
+    [string[]]$Category = @(),
     [int]$Limit = 50,
     [string]$SaveAs = "",
     [switch]$Json
@@ -51,10 +52,19 @@ try {
         foreach ($f in (Get-MailSubfolders $store.GetRootFolder())) { $scope.Add($f) }
     } else {
         $names = if ($Folders) { @($Folders -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } else { @("Inbox", "Sent") }
+        # With -Mailbox every folder comes from that mailbox; a wrong name is an error, never another mailbox.
+        $box = if ($Mailbox) { Get-RuleStore -Namespace $Namespace -Mailbox $Mailbox } else { $null }
         foreach ($n in $names) {
-            $p = if ($Mailbox -and $n -notmatch '/') { "$Mailbox/$n" } else { $n }
-            $f = $null
-            try { $f = Resolve-OutlookFolder -Namespace $Namespace -Path $p } catch { if ($Mailbox) { $f = Resolve-OutlookFolder -Namespace $Namespace -Path $n } else { throw } }
+            if ($n.StartsWith("\\")) { $n = $n.TrimStart("\").Replace("\", "/") }   # a full path as the suite prints it
+            if (-not $box) { $f = Resolve-OutlookFolder -Namespace $Namespace -Path $n }
+            elseif ($script:WellKnownFolders.ContainsKey($n.ToLowerInvariant())) {
+                try { $f = $box.GetDefaultFolder($script:WellKnownFolders[$n.ToLowerInvariant()]) }
+                catch { throw "Mailbox '$Mailbox' has no '$n' folder. See outlook-folders.ps1." }
+            }
+            else {
+                $inBox = if ($n -like "$([WildcardPattern]::Escape($box.DisplayName))/*") { $n } else { "$($box.DisplayName)/$n" }
+                $f = Resolve-OutlookFolder -Namespace $Namespace -Path $inBox
+            }
             $scope.Add($f)
             if ($IncludeSubfolders) { foreach ($c in (Get-MailSubfolders $f)) { $scope.Add($c) } }
         }
@@ -62,17 +72,18 @@ try {
     $seen = @{}; $unique = @(foreach ($f in $scope) { if (-not $seen.ContainsKey($f.EntryID)) { $seen[$f.EntryID] = 1; $f } })
 
     $q = @{ From = $range[0]; Subject = $Subject; Sender = $From; Recipient = $To; BodyContains = $BodyContains; FastBody = $FastBody
-        UnreadOnly = $UnreadOnly; HasAttachment = $HasAttachment; Flagged = $Flagged; Importance = $Importance; Category = $Category; Limit = $Limit }
+        UnreadOnly = $UnreadOnly; HasAttachment = $HasAttachment; Flagged = $Flagged; Importance = $Importance; Category = ($Category -join ","); Limit = $Limit }
     if ($range[1]) { $q.To = $range[1] }
 
     $all = New-Object System.Collections.Generic.List[object]
-    $total = 0; $searched = 0; $skipped = 0
+    $total = 0; $searched = 0; $skipped = 0; $partial = ""
     $sw = [Diagnostics.Stopwatch]::StartNew()
     foreach ($f in $unique) {
         try {
             if ($f.Items.Count -eq 0) { continue }
             $res = Find-MailRecords -Folder $f @q
             $total += $res.Total; $searched++
+            if ($res.Truncated) { $partial = $res.Truncated }
             foreach ($r in $res.Records) { $all.Add($r) }
         } catch { $skipped++ }
     }
@@ -80,14 +91,17 @@ try {
     Add-MailListLinks -Namespace $Namespace -Records $sorted
     $result = [pscustomobject]@{ Total = $total; Records = $sorted }
 
-    $saved = ""
+    $saved = ""; $savedNote = ""
     if ($SaveAs) {
-        $filter = (New-MailDaslFilter -From $range[0] -Subject $Subject -Sender $From -Recipient $To -UnreadOnly:$UnreadOnly -HasAttachment:$HasAttachment -Flagged:$Flagged -Importance $Importance -Category $Category -BodyIndexed $(if ($BodyContains) { $BodyContains } else { "" })) -replace '^@SQL=', ''
+        $until = @{}; if ($range[1]) { $until.To = $range[1] }
+        $filter = (New-MailDaslFilter -From $range[0] @until -Subject $Subject -Sender $From -Recipient $To -UnreadOnly:$UnreadOnly -HasAttachment:$HasAttachment -Flagged:$Flagged -Importance $Importance -Category ($Category -join ",") -BodyIndexed $(if ($BodyContains) { $BodyContains } else { "" })) -replace '^@SQL=', ''
         $storeId = $unique[0].StoreID
-        $paths = @($unique | Where-Object { $_.StoreID -eq $storeId } | Select-Object -First 30 | ForEach-Object { "'$($_.FolderPath)'" }) -join ","
+        $inSearch = @($unique | Where-Object { $_.StoreID -eq $storeId } | Select-Object -First 30)
+        $paths = @($inSearch | ForEach-Object { "'$($_.FolderPath.Replace("'", "''"))'" }) -join ","
         $search = $Outlook.AdvancedSearch($paths, $filter, [bool]$IncludeSubfolders, "suite-$SaveAs")
         $null = $search.Save($SaveAs)
         $saved = $SaveAs
+        if ($inSearch.Count -lt $unique.Count) { $savedNote = "covers $($inSearch.Count) of the $($unique.Count) folders searched" }
     }
 
     $criteria = @("Folders searched: $searched$(if ($skipped) { " ($skipped skipped)" }) in $($sw.ElapsedMilliseconds) ms", "Since: $(Format-MailDate $range[0])")
@@ -99,12 +113,16 @@ try {
     if ($HasAttachment) { $criteria += "Has attachments" }
     if ($Flagged) { $criteria += "Flagged" }
     if ($Importance) { $criteria += "Importance: $Importance" }
-    if ($Category) { $criteria += "Category: '$Category'" }
-    if ($saved) { $criteria += "Saved as Search Folder: '$saved'" }
+    if ($Category) { $criteria += "Category: '$($Category -join ', ')'" }
+    if ($partial) { $criteria += "Not complete: $partial" }
+    if ($saved) { $criteria += "Saved as Search Folder: '$saved'$(if ($savedNote) { " ($savedNote)" })" }
 
     if ($Json) {
-        Write-Json ([ordered]@{ total = $total; count = $sorted.Count; foldersSearched = $searched; query = $criteria; savedSearchFolder = $saved
-            items = @($sorted | ForEach-Object { $o = ConvertTo-JsonRecord $_; $o }) })
+        $out = [ordered]@{ total = $total; count = $sorted.Count; foldersSearched = $searched; query = $criteria; savedSearchFolder = $saved }
+        if ($savedNote) { $out.savedSearchFolderNote = $savedNote }
+        if ($partial) { $out.notComplete = $partial }
+        $out.items = @($sorted | ForEach-Object { $o = ConvertTo-JsonRecord $_; $o })
+        Write-Json $out
         exit 0
     }
     Write-Host "=== ADVANCED SEARCH ===" -ForegroundColor Cyan

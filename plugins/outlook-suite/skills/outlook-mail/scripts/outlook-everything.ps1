@@ -1,7 +1,6 @@
 param(
     [Parameter(Position = 0)]
     [string]$Query = "",
-    [ValidateSet("Mail", "Calendar", "Contact", "Task", "Note", "File")]
     [string[]]$Kind = @("Mail", "Calendar", "Contact", "Task", "Note", "File"),
     [int]$Days = 0,
     [string]$From = "",
@@ -29,6 +28,12 @@ param(
 
 . "$PSScriptRoot\_common.ps1"
 
+# -Kind "Mail,File" arrives as one text through -File, so split it here.
+$askedKinds = @($Kind | ForEach-Object { $_ -split '[,;\s]+' } | Where-Object { $_ })
+$allKinds = "Mail", "Calendar", "Contact", "Task", "Note", "File"
+foreach ($k in $askedKinds) { if ($k -notin $allKinds) { Stop-WithError "-Kind takes $($allKinds -join ', ') (got '$k')." } }
+$Kind = @($allKinds | Where-Object { $_ -in $askedKinds })
+
 # System.Kind values and the date column used for -Days, per -Kind.
 $script:KindMap = [ordered]@{
     Mail     = @{ Where = "System.Kind = 'email' AND System.ItemUrl LIKE 'mapi%'"; Date = "System.Message.DateReceived" }
@@ -47,7 +52,7 @@ function ConvertTo-ContainsClause([string]$Text) {
     $terms = @([regex]::Matches($Text, '"([^"]+)"|(\S+)') | ForEach-Object {
             $t = if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value }
             $t = $t.Replace('"', '').Replace("'", "''").Trim()
-            if ($t -and $t -notin @("AND", "OR", "NOT")) { '"' + $t + '"' }
+            if ($t -match '[\p{L}\p{N}]' -and $t -notin @("AND", "OR", "NOT")) { '"' + $t + '"' }
         })
     if ($terms.Count -eq 0) { throw "Give some words to search for." }
     return "CONTAINS('" + ($terms -join " AND ") + "')"
@@ -196,9 +201,9 @@ try {
             }
             if ($k -ne "File") {
                 if ($r.EntryID) { Write-Host "      EntryID: $($r.EntryID)" -ForegroundColor DarkGray }
+                elseif (-not $NoResolve) { Write-Host "      (not opened: the item may have moved since it was indexed)" -ForegroundColor DarkGray }
                 if ($r.Contains("MessageID") -and $r.MessageID) { Write-Host "      Message-ID: $($r.MessageID)" -ForegroundColor DarkGray }
                 if ($r.Contains("WebLink") -and $r.WebLink) { Write-Host "      WebLink: $($r.WebLink)" -ForegroundColor DarkGray }
-                elseif (-not $NoResolve) { Write-Host "      (not opened: the item may have moved since it was indexed)" -ForegroundColor DarkGray }
             }
         }
     }

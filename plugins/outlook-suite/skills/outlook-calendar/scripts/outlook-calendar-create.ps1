@@ -26,6 +26,7 @@ param(
 # Usage: .\outlook-calendar-create.ps1 -Subject "Focus block" -Start "2026-02-05 10:00" -Duration 90
 # With end time: .\outlook-calendar-create.ps1 -Subject "Meeting" -Start "2026-02-05 10:00" -End "2026-02-05 11:00"
 # All-day event: .\outlook-calendar-create.ps1 -Subject "Vacation" -Start "2026-02-10" -AllDay -BusyStatus OutOfOffice
+# Several days: add -End with the last day, which is included: -Start "2026-02-10" -End "2026-02-12" -AllDay
 # Tentative hold, no reminder: .\outlook-calendar-create.ps1 -Subject "Backup slot" -Start "2026-02-05 17:00" -Duration 30 -BusyStatus Tentative -NoReminder
 # Meeting invite: .\outlook-calendar-create.ps1 -Subject "Team Meeting" -Start "2026-02-05 14:00" -Attendees "john@example.com; Jane Doe" -Confirm
 
@@ -37,7 +38,8 @@ try {
     $appt = $Outlook.CreateItem(1)   # olAppointmentItem
     $appt.Subject = $Subject
     $appt.Start = $Start
-    if ($End) { $appt.End = $End }
+    if ($End -and $AllDay) { $appt.End = $End.Date.AddDays(1) }   # Outlook's all-day end is the midnight after the last day
+    elseif ($End) { $appt.End = $End }
     elseif ($AllDay) { $appt.End = $Start.Date.AddDays(1) }
     elseif ($Duration -gt 0) { $appt.End = $Start.AddMinutes($Duration) }
     else { $appt.End = $Start.AddHours(1) }
@@ -49,8 +51,8 @@ try {
     if ($NoReminder) { $appt.ReminderSet = $false }
     else { $appt.ReminderSet = $true; $appt.ReminderMinutesBeforeStart = $Reminder }
 
-    $names = @(Split-AttendeeList $Attendees)
-    $optionalNames = @(Split-AttendeeList $Optional)
+    $names = @(Split-AttendeeList $Attendees $Namespace)
+    $optionalNames = @(Split-AttendeeList $Optional $Namespace)
     if ($names.Count -eq 0 -and $optionalNames.Count -eq 0) {
         $appt.Save()
         $rec = ConvertTo-EventRecord $appt

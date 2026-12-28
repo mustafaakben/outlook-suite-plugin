@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [string]$StoreID = "",
@@ -27,6 +28,8 @@ try {
     $email = Get-OutlookItem -Namespace $Namespace -EntryID $EntryID -StoreID $StoreID -Index $Index -Days $Days -Folder "Sent" -DateProperty "SentOn"
 
     if ($DeleteUnread) {
+        $sentPath = $email.Parent.Store.GetDefaultFolder(5).FolderPath
+        if ($email.Parent.FolderPath -ne $sentPath) { Stop-WithError "This email is in $($email.Parent.FolderPath), not in Sent Items. Nothing was deleted." }
         if ((Confirm-ItemAction -Action "delete" -Title "DELETE FROM SENT ITEMS (not a recall)" -Item $email -Confirmed $Confirm -What "the delete from Sent Items") -ne $true) { exit 0 }
         $rec = ConvertTo-MailRecord $email
         $email.Delete()

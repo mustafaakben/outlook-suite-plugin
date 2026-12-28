@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$Mailbox = "",
     [string]$Name = "",
@@ -23,7 +24,7 @@ try {
     $records = @(for ($i = 1; $i -le $rules.Count; $i++) {
         $r = $rules.Item($i)
         if ($Enabled -and -not $r.Enabled) { continue }
-        if ($Name -and $r.Name -notlike "*$Name*") { continue }
+        if ($Name -and ([string]$r.Name).IndexOf($Name, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
         ConvertTo-RuleRecord $r
     }) | Sort-Object { $_.Order }
     $on = @(for ($i = 1; $i -le $rules.Count; $i++) { if ($rules.Item($i).Enabled) { 1 } }).Count

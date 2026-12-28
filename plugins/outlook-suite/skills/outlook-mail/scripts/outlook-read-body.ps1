@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [string]$MessageID = "",   # find the email by its Message-ID wherever it is now (survives moves; used when no -EntryID)

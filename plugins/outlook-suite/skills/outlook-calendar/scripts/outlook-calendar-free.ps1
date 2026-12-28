@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$Attendees = "",
     [int]$Duration = 30,
@@ -94,7 +95,7 @@ try {
     # index with UTC differences, never local wall-clock differences).
     $baseUtc = $first.ToUniversalTime()
     $people = New-Object System.Collections.Generic.List[object]
-    foreach ($text in (Split-AttendeeList $Attendees)) {
+    foreach ($text in (Split-AttendeeList $Attendees $Namespace)) {
         $a = Resolve-CalendarAttendee -Namespace $Namespace -Text $text
         $label = if ($a.Name) { $a.Name } else { $text }
         $p = [ordered]@{ Input = $text; Name = $a.Name; Label = $label; Email = $a.Email; Resolved = $a.Resolved; Note = $a.Note; FreeBusy = ""; DataUntil = $null }
@@ -233,7 +234,7 @@ try {
     if ($Json) {
         $o = [ordered]@{ From = Format-MailDateIso $first; To = Format-MailDateIso $last.AddDays(1); Duration = $Duration }
         $o.WorkHours = "$($ws.ToString('hh\:mm'))-$($we.ToString('hh\:mm'))"; $o.MaxPerDay = $MaxPerDay; $o.BusyDaysOnly = $busyOnly
-        $o.Tiers = if ($tiers.Count) { $tiers } elseif ($wantBusy) { @(1, 2, 3, 4) } else { @(1, 2, 3) }
+        $o.Tiers = @(if ($tiers.Count) { $tiers } elseif ($wantBusy) { 1, 2, 3, 4 } else { 1, 2, 3 })
         if ($Prefer) { $o.Prefer = $Prefer }
         if ($script:DisplayTz) { $o.TimeZoneShown = $script:DisplayTz.Id }
         $o.NotChecked = $notChecked
@@ -289,10 +290,10 @@ try {
         exit 0
     }
     if ($busyOnly) { Write-Host "`nNo open, holds-only or one-meeting day has room, so these are on busy days (over the daily cap)." -ForegroundColor Yellow }
-    foreach ($tier in 1..4) {
-        $group = @($offer | Where-Object { $_.Tier -eq $tier })
+    foreach ($tierNo in 1..4) {   # not $tier: that is the -Tier parameter, which holds text
+        $group = @($offer | Where-Object { $_.Tier -eq $tierNo })
         if ($group.Count -eq 0) { continue }
-        Write-Host "`n$($script:TierNames[$tier])s:" -ForegroundColor Cyan
+        Write-Host "`n$($script:TierNames[$tierNo])s:" -ForegroundColor Cyan
         foreach ($s in $group) {
             $n = @()
             if ($s.OverHold.Count) { $n += "over hold: " + ($s.OverHold -join "; ") }

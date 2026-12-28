@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [string]$StoreID = "",
@@ -68,7 +69,7 @@ try {
 
     if ($ids.Count -eq 0) {
         # Fallback for stores without conversation support: same base subject in this folder.
-        $source = "subject match (conversation view not available for this store)"
+        $source = "subject match in this folder, last $Days days only (conversation view not available for this store; raise -Days for older messages)"
         $base = $target.Subject -replace '^((RE|FW|FWD|AW|WG)\s*:\s*)+', ''
         $folder = $target.Parent
         $since = Format-JetDate (Get-Date).AddDays(-$Days)

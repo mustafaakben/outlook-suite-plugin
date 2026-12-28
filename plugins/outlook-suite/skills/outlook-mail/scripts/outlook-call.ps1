@@ -21,11 +21,14 @@ $pipeName = "outlook-suite-$($env:USERNAME)"
 $here = $PSScriptRoot
 $canUseHost = $PSVersionTable.PSVersion.Major -ge 7
 
+# PowerShell also ends a single-quoted string at a curly apostrophe, so every kind is doubled.
+function ConvertTo-QuotedText([string]$s) { return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($s) + "'" }
+
 function ConvertTo-ArgToken($t) {
     if ($t -is [bool]) { if ($t) { return '$true' } else { return '$false' } }
     if ($t -is [int] -or $t -is [long] -or $t -is [double] -or $t -is [decimal]) { return [string]$t }
-    if ($t -is [array]) { return (@($t | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" }) -join ',') }
-    return "'" + ([string]$t).Replace("'", "''") + "'"
+    if ($t -is [array]) { return (@($t | ForEach-Object { ConvertTo-QuotedText ([string]$_) }) -join ',') }
+    return (ConvertTo-QuotedText ([string]$t))
 }
 
 # Rebuild a PowerShell argument line from $args, keeping parameter names, switches,
@@ -71,6 +74,7 @@ function Send-HostLine([string]$json, [int]$timeoutMs) {
         $utf8 = [System.Text.UTF8Encoding]::new($false)
         $writer = [System.IO.StreamWriter]::new($client, $utf8, 65536, $true)
         $reader = [System.IO.StreamReader]::new($client, $utf8, $false, 65536, $true)
+        $script:handedOver = $true   # from here on the host may run the request
         $writer.WriteLine($json)
         $writer.Flush()
         $line = $reader.ReadLine()
@@ -91,11 +95,13 @@ function Test-HostPipe { return [System.IO.Directory]::GetFiles("\\.\pipe\") -co
 
 function Start-OutlookHost {
     $hostScript = Join-Path $here "outlook-host.ps1"
-    Start-Process -FilePath (Get-Process -Id $PID).Path -WindowStyle Hidden `
-        -ArgumentList @("-NoProfile", "-NonInteractive", "-File", $hostScript) | Out-Null
+    # The script path is quoted: Start-Process does not do it, and the path may contain spaces.
+    $started = Start-Process -FilePath (Get-Process -Id $PID).Path -WindowStyle Hidden -PassThru `
+        -ArgumentList @("-NoProfile", "-NonInteractive", "-File", "`"$hostScript`"")
     $deadline = (Get-Date).AddSeconds(15)
     while ((Get-Date) -lt $deadline) {
         if (Test-HostPipe) { return $true }
+        if ($started.HasExited -and $started.ExitCode -ne 0) { return $false }   # failed; do not wait
         Start-Sleep -Milliseconds 100
     }
     return $false
@@ -136,7 +142,7 @@ if ($first -eq "--batch") {
     $file = [string]$args[1]
     $items = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
     $batch = @(foreach ($i in $items) {
-        @{ path = (Resolve-ScriptPath $i.script); argline = [string]$i.args; cwd = $PWD.Path }
+        @{ path = (Resolve-ScriptPath $i.script); argline = [string]$i.args; cwd = $PWD.Path; confirm = [string]$env:OUTLOOK_SUITE_REQUIRE_CONFIRM }
     })
     $resp = Invoke-ViaHost @{ batch = $batch }
     $n = 0
@@ -156,11 +162,16 @@ $argLine = ConvertTo-ArgLine $rest
 # the first cmdlet in a fresh PowerShell costs about 25 ms, and this path calls none.
 try {
     Assert-HostAvailable
-    $requestJson = '{"path":' + (ConvertTo-JsonText $path) + ',"argline":' + (ConvertTo-JsonText $argLine) + ',"cwd":' + (ConvertTo-JsonText $PWD.Path) + '}'
+    $requestJson = '{"path":' + (ConvertTo-JsonText $path) + ',"argline":' + (ConvertTo-JsonText $argLine) + ',"cwd":' + (ConvertTo-JsonText $PWD.Path) + ',"confirm":' + (ConvertTo-JsonText ([string]$env:OUTLOOK_SUITE_REQUIRE_CONFIRM)) + '}'
     $answer = [System.Text.Json.JsonDocument]::Parse((Send-HostLine $requestJson 180000)).RootElement
     $output = $answer.GetProperty("output").GetString()
     $exitCode = $answer.GetProperty("exitCode").GetInt32()
 } catch {
+    # Never run it again once the host has it: a send could go out twice.
+    if ($script:handedOver) {
+        Write-Output "Error: lost contact with the Outlook host while it was running this request ($($_.Exception.Message)). It may have been done. Check in Outlook before running it again."
+        exit 1
+    }
     # Fallback: run directly in this shell (silently on 5.1, where that is the normal path).
     if ($canUseHost) { Write-Host "(host unavailable: $($_.Exception.Message); running directly)" -ForegroundColor DarkGray }
     $global:LASTEXITCODE = 0

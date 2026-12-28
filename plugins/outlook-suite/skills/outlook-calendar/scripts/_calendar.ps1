@@ -73,6 +73,7 @@ function Get-CalendarEvents {
                 EntryID = (ConvertTo-HexId $v[0]); Organizer = [string]$v[3]; Response = [int]$v[4]
                 Attendees = Get-OtherAttendeeCount -Names (([string]$v[5] + ";" + [string]$v[6]).Split(";")) -Organizer ([string]$v[3])
                 Categories = [string]$v[7]; Private = ([int]$v[8] -eq 2)
+                Long = (([string]$v[5]).Length -ge 255 -or ([string]$v[6]).Length -ge 255)   # table text stops at 255 characters
             }
             $start = [datetime]$v[2]
             if ($pass.Series) {
@@ -97,6 +98,10 @@ function Get-CalendarEvents {
             $meta = $single["$($r.Start.Ticks)|$($r.Subject)"]
         }
         if ($meta) {
+            if ($meta.Long) {
+                try { $meta.Attendees = Get-OtherAttendeeCount -Names @($Namespace.GetItemFromID($meta.EntryID, $Folder.StoreID).Recipients | ForEach-Object { [string]$_.Name }) -Organizer $meta.Organizer } catch { }
+                $meta.Long = $false
+            }
             $r.EntryID = $meta.EntryID; $r.Organizer = $meta.Organizer; $r.Attendees = $meta.Attendees
             $r.Response = $script:ResponseNames[$meta.Response]; $r.Categories = $meta.Categories; $r.Private = $meta.Private
         } else { $unmatched.Add($r) }
@@ -280,13 +285,14 @@ function Get-CalendarItem {
     if ($EntryID) {
         $item = Get-OutlookItem -Namespace $Namespace -EntryID $EntryID
     } elseif ($Index -gt 0) {
-        Write-Host "Note: -Index is volatile (positions shift as events change). Prefer -EntryID from outlook-calendar-list.ps1." -ForegroundColor DarkGray
+        if (-not $Json) { Write-Host "Note: -Index is volatile (positions shift as events change). Prefer -EntryID from outlook-calendar-list.ps1." -ForegroundColor DarkGray }
         $from = Get-Date
         $items = $Namespace.GetDefaultFolder(9).Items
         $items.Sort("[Start]")
         $items.IncludeRecurrences = $true
         $n = 0
-        foreach ($e in $items.Restrict("[Start] >= '$(ConvertTo-RestrictDate $from)' AND [Start] <= '$(ConvertTo-RestrictDate $from.AddDays($Days))'")) {
+        # Same range as outlook-calendar-list.ps1, so an event running now keeps its position.
+        foreach ($e in $items.Restrict("[Start] < '$(ConvertTo-RestrictDate $from.AddDays($Days))' AND [End] > '$(ConvertTo-RestrictDate $from)'")) {
             $n++
             if ($n -eq $Index) { return $e }
         }
@@ -510,7 +516,17 @@ function ConvertTo-TimeOfDay {
 $script:PeopleHelpers = Join-Path $PSScriptRoot "..\..\outlook-contacts\scripts\_people.ps1"
 if (-not (Get-Command Resolve-PersonSmtp -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $script:PeopleHelpers)) { . $script:PeopleHelpers }
 
-# Splits "a; b, c" into trimmed names.
-function Split-AttendeeList([string]$Text) {
-    return @($Text -split "[;,]" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+# Splits "a; b, c" into trimmed names. "Doe, Jane" can be one person written last name first, and
+# "Alice, Bob" two people: two parts with no address, one of them a single word, are looked up.
+# They are two people only when the whole is nobody and each part is somebody; otherwise they stay
+# together, so a half-known name gives an error and never invites the wrong person.
+function Split-AttendeeList([string]$Text, $Namespace) {
+    return @(foreach ($part in ($Text -split ";")) {
+        $names = @($part -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($names.Count -eq 2 -and $part -notmatch "@" -and @($names | Where-Object { $_ -notmatch '\s' }).Count -gt 0) {
+            $known = { param($n) [bool](Resolve-CalendarAttendee -Namespace $Namespace -Text $n).Resolved }
+            if (-not (& $known $part.Trim()) -and (& $known $names[0]) -and (& $known $names[1])) { $names } else { $part.Trim() }
+        }
+        else { $names }
+    })
 }

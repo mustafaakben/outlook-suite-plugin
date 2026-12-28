@@ -1,7 +1,9 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [int]$Index = 0,
     [string]$Subject = "",
+    [switch]$Confirm,
     [switch]$Json
 )
 
@@ -10,6 +12,7 @@ param(
 # Usage: .\outlook-tasks-complete.ps1 -EntryID "00000000..." (preferred)
 # Usage: .\outlook-tasks-complete.ps1 -Index 1 (position in outlook-tasks-list.ps1 order)
 # By subject: .\outlook-tasks-complete.ps1 -Subject "Finish report" (exact, must be unique)
+# A task shared with other people (assigned, or with completion reports) previews unless -Confirm.
 
 . (Join-Path $PSScriptRoot "_common.ps1")
 . (Join-Path $PSScriptRoot "_tasks.ps1")
@@ -36,6 +39,9 @@ try {
     if ($item.Complete) {
         Write-TaskResult -Title "TASK ALREADY COMPLETED" -Task $item -Json:$Json -Action "complete"
         exit 0
+    }
+    if ((Test-TaskShared $item) -and (Confirm-TaskAction -Action "send" -Title "COMPLETE SHARED TASK" -Task $item -Confirmed $Confirm -What "the completion (other people are on this task, so Outlook can email them)" -Json:$Json) -ne $true) {
+        if ($script:TaskPreviewJson) { Write-Json $script:TaskPreviewJson }; exit 0
     }
     $item.MarkComplete()
     Write-TaskResult -Title "TASK COMPLETED" -Task $item -Json:$Json -Action "complete"

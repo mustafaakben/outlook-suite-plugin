@@ -34,6 +34,9 @@ try {
     $gated = $Action -in "Rename", "Move", "Delete", "Empty", "MarkAllRead"
     $detail = [ordered]@{ Folder = $path; Items = $f.Items.Count; Unread = $f.UnReadItemCount; Subfolders = $f.Folders.Count }
 
+    $permanent = $Action -eq "Empty" -and (Test-InDeletedItems $f)
+    if ($permanent) { $detail.Warning = "This is Deleted Items: its emails are removed for good." }
+
     switch ($Action) {
         "Create" { if (-not $Name) { Stop-WithError "Give the new folder's -Name." } }
         "Rename" { if (-not $Name) { Stop-WithError "Give the new -Name." }; $detail.NewName = $Name }
@@ -79,7 +82,7 @@ try {
         "Empty" {
             $n = 0
             for ($i = $f.Items.Count; $i -ge 1; $i--) { try { $f.Items.Item($i).Delete(); $n++ } catch { } }
-            $result.Folder = $path; $result.Deleted = $n; $result.Left = $f.Items.Count
+            $result.Folder = $path; $result.Deleted = $n; $result.Left = $f.Items.Count; $result.Permanent = $permanent
         }
         "MarkAllRead" {
             $n = 0

@@ -24,7 +24,7 @@ param(
 try {
     if (-not $End) { $End = $Start.AddMinutes($Duration) }
     if ($End -le $Start) { throw "End time must be later than start time." }
-    if ($Capacity -gt 0) { Write-Warning "Outlook's room list does not expose capacity; -Capacity $Capacity is ignored." }
+    if ($Capacity -gt 0 -and -not $Json) { Write-Warning "Outlook's room list does not expose capacity; -Capacity $Capacity is ignored." }
     $null = Connect-Outlook
 
     $roomList = $null
@@ -36,10 +36,11 @@ try {
         Stop-WithError "No room list found in your organization's address book." "Rooms need Exchange room mailboxes in a room list. You can still invite a room by its email address."
     }
 
-    # FreeBusy strings start at midnight of the start date, one character per $step minutes.
-    $step = 15
-    $first = [int][Math]::Floor(($Start - $Start.Date).TotalMinutes / $step)
-    $last = [int][Math]::Ceiling(($End - $Start.Date).TotalMinutes / $step) - 1
+    # FreeBusy strings start at midnight of the start date, one character per $step minutes of
+    # elapsed time (UTC differences stay right on clock-change days).
+    $step = 15; $midnightUtc = $Start.Date.ToUniversalTime()
+    $first = [int][Math]::Floor(($Start.ToUniversalTime() - $midnightUtc).TotalMinutes / $step)
+    $last = [int][Math]::Ceiling(($End.ToUniversalTime() - $midnightUtc).TotalMinutes / $step) - 1
 
     $rooms = New-Object System.Collections.Generic.List[object]
     foreach ($entry in $roomList.AddressEntries) {

@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [int]$Days = 7,
     [switch]$Past,
@@ -29,10 +30,11 @@ try {
     $null = Connect-Outlook
     Set-DisplayTimeZone $TimeZone
     $now = Get-Date
-    if ($From) {
-        $rangeFrom = $From
+    if ($From -or $To) {
+        $rangeFrom = if ($From) { $From } elseif ($Past) { $now.AddDays(-$Days) } else { $now }
         $rangeTo = if ($To) { $To.Date.AddDays(1) } else { $From.Date.AddDays($Days) }
         if ($To -and $To.TimeOfDay.TotalMinutes -gt 0) { $rangeTo = $To }
+        if ($rangeTo -le $rangeFrom) { throw "-To is before the start of the range. Add an earlier -From." }
         $rangeDesc = "$($rangeFrom.ToString('ddd, MMM d')) to $($rangeTo.AddMinutes(-1).ToString('ddd, MMM d'))"
     } elseif ($Past) {
         $rangeFrom = $now.AddDays(-$Days); $rangeTo = $now.AddDays($Days)

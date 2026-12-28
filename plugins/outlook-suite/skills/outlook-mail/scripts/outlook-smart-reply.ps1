@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [string]$StoreID = "",
@@ -35,6 +36,7 @@ try {
         if (-not $EntryID) { Stop-WithError "-Use needs -EntryID (the email to reply to)." }
         $reply = @{ EntryID = $EntryID; SmartReply = $Use; ReplyAll = $ReplyAll; RemoveAutoSignature = $RemoveAutoSignature; Json = $Json }
         if ($StoreID) { $reply.StoreID = $StoreID }
+        $global:LASTEXITCODE = 0   # the reply script sets it only when it fails
         & (Join-Path $PSScriptRoot "outlook-reply.ps1") @reply
         exit $LASTEXITCODE
     }

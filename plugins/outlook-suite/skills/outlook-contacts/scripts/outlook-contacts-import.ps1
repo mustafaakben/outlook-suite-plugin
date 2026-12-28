@@ -127,14 +127,16 @@ function Read-CsvContacts([string]$File, [hashtable]$Extra) {
     $rows = @(Import-Csv -LiteralPath $File -Encoding UTF8)
     $list = New-Object System.Collections.Generic.List[object]
     if ($rows.Count -eq 0) { return , $list }
-    $cols = @{}
+    $cols = [ordered]@{}   # file order, so the first column with a value wins
+    $hasJobTitle = @($rows[0].PSObject.Properties.Name | Where-Object { $_.Trim() -eq "job title" }).Count -gt 0
     foreach ($h in $rows[0].PSObject.Properties.Name) {
         $k = $h.TrimStart([char]0xFEFF).Trim().ToLowerInvariant()   # a BOM can stick to the first header
-        if ($Extra.ContainsKey($k)) { $cols[$h] = $Extra[$k] } elseif ($headerMap.ContainsKey($k)) { $cols[$h] = $headerMap[$k] }
+        if ($Extra.ContainsKey($k)) { $cols[$h] = $Extra[$k] } elseif ($k -eq "title" -and $hasJobTitle) { continue }   # Outlook exports Mr. / Dr. there
+        elseif ($headerMap.ContainsKey($k)) { $cols[$h] = $headerMap[$k] }
     }
     foreach ($r in $rows) {
         $rec = [ordered]@{}
-        foreach ($h in $cols.Keys) { $v = ([string]$r.$h).Trim(); if ($v) { $rec[$cols[$h]] = $v } }
+        foreach ($h in $cols.Keys) { $v = ([string]$r.$h).Trim(); if ($v -and -not $rec.Contains($cols[$h])) { $rec[$cols[$h]] = $v } }
         $list.Add($rec)
     }
     return , $list
@@ -245,12 +247,12 @@ try {
         if ($plan.Count -gt $Show) { Write-Host "  ($($plan.Count - $Show) more rows)" -ForegroundColor DarkGray }
     }
     if ($todo -eq 0) {
-        if ($Json) { Write-Json ([ordered]@{ Action = "import"; Result = "nothing to import"; Counts = $counts; Rows = (& $rowView $plan) }) }
+        if ($Json) { Write-Json ([ordered]@{ Action = "import"; Result = "nothing to import"; Counts = $counts; Rows = @(& $rowView $plan) }) }
         elseif ($Confirm -or -not (Test-ConfirmRequired -Action "import")) { Write-Host "Nothing to import." -ForegroundColor Gray }
         exit 0
     }
     if ((Approve-ContactAction -Action "import" -Confirmed $Confirm -What "the import ($todo contacts)" -Json:$Json) -ne $true) {   # fail closed
-        if ($Json) { Write-Json ([ordered]@{ Action = "import"; Result = "preview"; Confirmed = $false; Counts = $counts; Rows = (& $rowView $plan) }) }
+        if ($Json) { Write-Json ([ordered]@{ Action = "import"; Result = "preview"; Confirmed = $false; Counts = $counts; Rows = @(& $rowView $plan) }) }
         exit 0
     }
 

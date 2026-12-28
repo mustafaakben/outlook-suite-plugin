@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [int]$Index = 0,
@@ -24,6 +25,7 @@ param(
 # sends the update to attendees (previews unless -Confirm).
 # Usage: .\outlook-calendar-update.ps1 -EntryID "00000000..." -Subject "New Title"
 # Move (keeps the duration): .\outlook-calendar-update.ps1 -EntryID "00000000..." -Start "2026-02-05 14:00"
+# All-day event: -End is the last day, which is included.
 # One occurrence of a series: .\outlook-calendar-update.ps1 -EntryID "00000000..." -OccurrenceStart "2026-02-05 09:00" -Location "Room 101"
 # Meeting, tell attendees: .\outlook-calendar-update.ps1 -EntryID "00000000..." -Start "2026-02-05 15:00" -SendUpdate -Confirm
 
@@ -53,8 +55,14 @@ try {
         $changes.Start = "$($oldStart.ToString('ddd MMM d h:mm tt')) -> $($Start.ToString('ddd MMM d h:mm tt'))"
     }
     if ($PSBoundParameters.ContainsKey("End")) {
-        $changes.End = "$(([datetime]$item.End).ToString('h:mm tt')) -> $($End.ToString('h:mm tt'))"
-        $item.End = $End
+        if ($item.AllDayEvent) {   # -End is the last day, included, as in outlook-calendar-create.ps1
+            $changes.End = "last day $(([datetime]$item.End).AddDays(-1).ToString('ddd MMM d')) -> $($End.ToString('ddd MMM d'))"
+            $item.End = $End.Date.AddDays(1)
+        }
+        else {
+            $changes.End = "$(([datetime]$item.End).ToString('h:mm tt')) -> $($End.ToString('h:mm tt'))"
+            $item.End = $End
+        }
     }
     if ($Location) { $changes.Location = "'$($item.Location)' -> '$Location'"; $item.Location = $Location }
     if ($Body) { $item.Body = $Body; $changes.Body = "updated" }

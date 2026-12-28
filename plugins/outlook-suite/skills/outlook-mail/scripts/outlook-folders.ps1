@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [int]$Depth = 3,
     [string]$Under = "",

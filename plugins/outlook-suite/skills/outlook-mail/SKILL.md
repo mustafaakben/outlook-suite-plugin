@@ -25,7 +25,7 @@ description: "Manage classic Outlook email on Windows through PowerShell COM: tr
 | List / filter emails | `outlook-find.ps1` | `-Folder -Days -DateFrom -DateTo -From -To -Subject -BodyContains [-FastBody] -UnreadOnly -ReadOnly -HasAttachment -Flagged -Importance -Category -Priority High,Normal,Low -Limit -Detailed -Json` |
 | Latest emails | `outlook-read.ps1` | `-Days 1 -Limit 20 -UnreadOnly -Folder -Priority High,Normal,Low` |
 | Quick text search | `outlook-search.ps1` | `-Subject -From -Body [-FastBody] -Days -Folder` |
-| Search many folders / whole mailbox / all mailboxes | `outlook-search-advanced.ps1` | `-Folders "Inbox;Archive" -IncludeSubfolders -WholeMailbox -AllMailboxes` + find filters, `-SaveAs "name"` (Outlook Search Folder) |
+| Search many folders / whole mailbox / all mailboxes | `outlook-search-advanced.ps1` | `-Folders "Inbox;Archive" -IncludeSubfolders -WholeMailbox -AllMailboxes` + find filters except `-ReadOnly` and `-Priority`, `-Mailbox "name"`, `-SaveAs "name"` (Outlook Search Folder) |
 | Everything about a topic: mail, calendar, contacts, tasks, notes AND local files | `outlook-everything.ps1` | `"words" [-Kind Mail,Calendar,Contact,Task,Note,File] -Days -From -Path <folder> -Top 10 -NoResolve -Json` (see Everything search) |
 | What the user has selected in Outlook | `outlook-selection.ps1` | `-Body` |
 | One email in full | `outlook-read-body.ps1` | `-EntryID` or `-MessageID "<id>"` `[-Links domain|full|none] [-Format html] -Json` |
@@ -41,13 +41,13 @@ description: "Manage classic Outlook email on Windows through PowerShell COM: tr
 | Send later | `outlook-schedule-send.ps1` | `-SendAt "2026-11-02 09:00" -Confirm` |
 | Snooze an email (it comes back to the Inbox later) | `outlook-snooze.ps1` | `-EntryID -Until "2026-12-10 08:00" | -Minutes 30 | -When LaterToday|Tomorrow|NextWeek`; `-Action List`; `-Action Cancel -EntryID -Confirm` (see Snooze) |
 | Voting buttons / receipts | `outlook-voting.ps1` (`-Options "A;B"`), `outlook-request-receipt.ps1` | `-Confirm` |
-| Reply / reply all in thread | `outlook-reply.ps1` | `-EntryID -Body | -HTML/-HtmlFile | -SmartReply 1-3 [-ReplyAll] [-RemoveAutoSignature] [-DraftEntryID] [-Send -Confirm]` |
+| Reply / reply all in thread | `outlook-reply.ps1` | `-EntryID -Body | -HTML/-HtmlFile | -SmartReply 1-3 [-ReplyAll] [-RemoveAutoSignature] [-DraftEntryID] [-Send -Confirm]` (`-Confirm` alone never sends) |
 | Forward | `outlook-forward.ps1` | `-EntryID -To [-Body] [-DraftEntryID] [-Send -Confirm]` |
 | Move / copy one email | `outlook-move.ps1`, `outlook-copy.ps1` | `-EntryID -Folder` |
 | Delete | `outlook-delete.ps1` | `-EntryID [-Permanent] -Confirm` |
 | Many emails at once | `outlook-bulk.ps1` | `-Action Move|Copy|MarkRead|MarkUnread|Flag|Unflag|AddCategory|RemoveCategory|ClearCategories|Importance|Delete -Value` and `-EntryID a,b,c` or `-Folder` + find filters, `-Confirm` |
 | Read / unread, flag, importance, sensitivity | `outlook-mark-read.ps1` (`-Unread`), `outlook-flag.ps1` (`-When Tomorrow -DueDate -ReminderDate`), `outlook-unflag.ps1` (`-Complete`), `outlook-set-importance.ps1`, `outlook-set-sensitivity.ps1` | `-EntryID` |
-| Categories on an email | `outlook-assign-category.ps1`, `outlook-remove-category.ps1` | `-EntryID -Category "A","B"` / `-All` |
+| Categories on an email | `outlook-assign-category.ps1`, `outlook-remove-category.ps1` | `-EntryID -Category "A,B"` / `-All` |
 | Master category list | `outlook-list-categories.ps1`, `outlook-create-category.ps1` (`-Color Green`), `outlook-update-category.ps1` (`-NewName -Color -Shortcut F2`), `outlook-delete-category.ps1` | |
 | Folders: list | `outlook-folders.ps1` | `-Depth -Under "Inbox" -AllStores -NoCounts -Json` |
 | Folders: create, rename, move, copy, delete, empty, mark all read | `outlook-folder-manage.ps1` | `-Action -Folder -Name -To -Confirm` |
@@ -84,7 +84,7 @@ Returns the text of each attachment (inline images skipped) so the agent can tri
 | `.xls` / `.ppt` | Excel / PowerPoint, the same way. |
 | `.msg` (attached email) | Headers and body through Outlook. |
 | `.txt` `.csv` `.md` `.html` and other text | Read directly; HTML tags stripped. |
-| Images, archives, other binaries | Listed as not readable. |
+| Images, archives, other binaries | Listed as not readable (with `-FilePath`: exit code 1). |
 
 Text is cut at `-MaxChars` (default 8000, `0` for all) with the full length reported. `-FilePath` reads a local file the same way, e.g. a File hit from `outlook-everything.ps1`. Password-protected files fail at once instead of prompting.
 
@@ -149,9 +149,9 @@ Copilot stores its analysis on each email in Exchange. These scripts read it; th
 
 Text is the default and keeps everything needed to act: `EntryID`, `ConversationID`, folder, `From` with address, `To`/`CC`, date with UTC offset (`2026-10-22 09:15 -04:00`), status, importance, flag, categories, attachments, preview or body. List views print the folder once at the top. Add `-Json` to any script for one compact JSON object (dates ISO 8601 with offset; `StoreID` included).
 
-**Links are citations.** Bodies show links as `[URL-001]`, `[URL-002]`, ... numbered by first appearance (repeats reuse the number). Full views (`read-body`, `conversation`, `selection -Body`) add a table: `URL-001  teams.microsoft.com  "Join meeting"`. Microsoft Safe Links are decoded to the real site. Get the full address with `outlook-links.ps1 -EntryID <id> -Ref URL-001` (numbering is computed from the message, so references from earlier calls still resolve), or show all links inline with `-Links full`. On `outlook-read-body.ps1`, `-StripLinks:$false` from older callers means `-Links full`; elsewhere `-StripLinks` is accepted and ignored.
+**Links are citations.** Bodies show links as `[URL-001]`, `[URL-002]`, ... numbered by first appearance (repeats reuse the number). Full views (`read-body`, `conversation`, `selection -Body`) add a table: `URL-001  teams.microsoft.com  "Join meeting"`. Microsoft Safe Links are decoded to the real site. Get the full address with `outlook-links.ps1 -EntryID <id> -Ref URL-001` (numbering is computed from the message, so references from earlier calls still resolve), or show all links inline with `-Links full`. On `outlook-read-body.ps1`, `-StripLinks:$false` from older callers means `-Links full`; the compose, find, rules and out-of-office scripts accept `-StripLinks` and ignore it; on other mail scripts it is an unknown option (an error).
 
-**Searching body text:** `-BodyContains` is an exact substring match over the emails that pass the other filters (nothing missed; about 2 s for 30 days). `-FastBody` uses Outlook's content index instead: much faster (under 1 s for a year) but matches whole words and can miss mail not indexed yet.
+**Searching body text:** `-BodyContains` is an exact substring match over the emails that pass the other filters (about 2 s for 30 days). It stops at `-Limit` hits or after 5,000 emails and says "Not complete" when it did. `-FastBody` uses Outlook's content index instead: much faster (under 1 s for a year) but matches whole words and can miss mail not indexed yet.
 
 ## Replies in the thread (HTML)
 
@@ -177,7 +177,7 @@ Gated actions, by the key used in config.json. The keys cover every skill in the
 
 | Key | Actions |
 |---|---|
-| `send` | mail: send, send-as, send-draft, schedule-send, voting, request-receipt, reply/forward `-Send`. Calendar: create and recurring with attendees, hold-to-invite, update `-SendUpdate`, forward `-Send`, cancel. Tasks: assign |
+| `send` | mail: send, send-as, send-draft, schedule-send, voting, request-receipt, reply/forward `-Send`. Calendar: create and recurring with attendees, hold-to-invite, update `-SendUpdate`, forward `-Send`, cancel. Tasks: assign, and update or complete on a task shared with other people |
 | `respond` | calendar respond (accept, tentative, decline) |
 | `delete` | mail delete (and `-Permanent`), recall `-DeleteUnread`, snooze cancel; calendar, contact, task and note delete; contacts dedupe `-Merge` |
 | `import` | contacts import |

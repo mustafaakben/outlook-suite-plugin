@@ -22,7 +22,7 @@ try {
     $body = [string](Get-ComProperty $email "Body"); $subject = [string](Get-ComProperty $email "Subject")
     $links = @((Format-MailLinks -Text $body -Html $html -Mode domain).Links)
     if ($Ref.Count -gt 0) {
-        $want = @($Ref | ForEach-Object { $_.Trim('[', ']').ToUpperInvariant() })
+        $want = @($Ref | ForEach-Object { $_ -split '[,;\s]+' } | ForEach-Object { $_.Trim('[', ']').ToUpperInvariant() } | Where-Object { $_ })
         $links = @($links | Where-Object { $want -contains $_.Ref })
         $missing = @($want | Where-Object { ($links.Ref) -notcontains $_ })
         if ($missing.Count -gt 0) { Stop-WithError "No link $($missing -join ', ') in this email (it has $(@((Format-MailLinks -Text $body -Mode domain).Links).Count) links)." }

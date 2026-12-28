@@ -28,7 +28,7 @@ Every event has `Kind`:
 
 `Blocking` = takes time (Tentative, Busy, Out of Office) and is not cancelled or declined. Conflicts are flagged between overlapping meetings and firm events; holds never conflict.
 
-Firm subjects are regex patterns (case-sensitive; prefix `(?i)` to ignore case). Replace the defaults with `-FirmHolds "pattern1","pattern2"` on list, week and free, or for good in `%APPDATA%\outlook-suite\config.json`: `{ "calendar": { "firmHolds": ["^[A-Z]{2,4}[- ]?\\d{3,4}\\b", "(?i)office hours"] } }`.
+Firm subjects are regex patterns (case-sensitive; prefix `(?i)` to ignore case). Replace the defaults with `-FirmHolds "pattern1|pattern2"` (one regex) on list, week and free, or for good in `%APPDATA%\outlook-suite\config.json`: `{ "calendar": { "firmHolds": ["^[A-Z]{2,4}[- ]?\\d{3,4}\\b", "(?i)office hours"] } }`.
 
 ## Which script when
 
@@ -38,7 +38,7 @@ Firm subjects are regex patterns (case-sensitive; prefix `(?i)` to ignore case).
 | Email-ready time options | `outlook-calendar-free.ps1 -Propose` | `-Count 3 [-Html] [-TimeZone Pacific] [-Json]` plus the finder's parameters |
 | What does the week look like | `outlook-calendar-week.ps1` | `-From <date> \| -Next -Weeks 1 -MaxPerDay 2 -IncludeWeekends -Detail -FirmHolds -Json` |
 | List events | `outlook-calendar-list.ps1` | `-Days 7 \| -Past \| -From -To, -Kind meeting\|hold\|firm\|allday -ConflictsOnly -FirmHolds -TimeZone -Limit 20 -Json` |
-| New hold or meeting | `outlook-calendar-create.ps1` | `-Subject -Start (-End \| -Duration) -AllDay -Location -Body -BusyStatus Free\|Tentative\|Busy\|OutOfOffice\|WorkingElsewhere -Categories -Reminder 15 \| -NoReminder`; meeting: `-Attendees -Optional -Confirm` |
+| New hold or meeting | `outlook-calendar-create.ps1` | `-Subject -Start (-End \| -Duration) -AllDay` (for all-day events, here and in update, `-End` is the last day, included) `-Location -Body -BusyStatus Free\|Tentative\|Busy\|OutOfOffice\|WorkingElsewhere -Categories -Reminder 15 \| -NoReminder`; meeting: `-Attendees -Optional -Confirm` |
 | Prepare for a meeting (read-only) | `outlook-calendar-prep.ps1` | `-Next \| -EntryID [-OccurrenceStart]`, `-Days 90 -MaxAttendees 25 -Related 10 -TimeZone -Json` |
 | Cancel a meeting the user organizes, notify everyone | `outlook-calendar-cancel.ps1` | `-EntryID [-OccurrenceStart] [-Message "..."] -Confirm` |
 | Turn a hold into an invite | `outlook-calendar-hold-to-invite.ps1` | `-EntryID -Attendees [-Optional -Subject -Location -Body] -Confirm` |

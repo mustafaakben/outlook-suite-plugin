@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$Name = "",
     [int]$Order = 0,
@@ -71,7 +72,13 @@ try {
         if ($MoveTo -lt 1 -or $MoveTo -gt $rules.Count) { Stop-WithError "-MoveTo must be between 1 and $($rules.Count)." }
         $rule.ExecutionOrder = $MoveTo; $saveNeeded = $true
     }
-    if ($Delete) { $rules.Remove($ruleName); $saveNeeded = $true }
+    if ($Delete) {
+        # By position in the list, not by name: two rules can share a name.
+        $at = 0
+        for ($i = 1; $i -le $rules.Count; $i++) { $r = $rules.Item($i); if ($r.Name -eq $rule.Name -and [int]$r.ExecutionOrder -eq [int]$rule.ExecutionOrder) { $at = $i; break } }
+        if (-not $at) { throw "Could not find the rule again; nothing was deleted." }
+        $rules.Remove($at); $saveNeeded = $true
+    }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     if ($saveNeeded) { $rules.Save($false) }
     $saveMs = $sw.ElapsedMilliseconds

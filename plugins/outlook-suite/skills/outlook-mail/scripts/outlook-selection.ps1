@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [switch]$Body,
     [ValidateSet("domain", "full", "none")]

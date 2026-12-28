@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [int]$Limit = 20,
     [switch]$IncludeCompleted,

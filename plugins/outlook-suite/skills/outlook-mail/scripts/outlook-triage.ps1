@@ -8,12 +8,12 @@ param(
     [switch]$All,                    # no date limit, read and unread
     [switch]$Unread,
     [switch]$Read,
-    [string]$Category = "",          # "@Action,@Review": any of these tags
-    [string]$ExcludeCategory = "",   # "@Done,@NoAction": drop mail with any of these tags
+    [string[]]$Category = @(),          # "@Action,@Review": any of these tags
+    [string[]]$ExcludeCategory = @(),   # "@Done,@NoAction": drop mail with any of these tags
     [switch]$Untagged,
     [switch]$NotReplied,
     [switch]$Replied,
-    [string]$Priority = "",          # Copilot priority: "High", "High,Normal", "Low"
+    [string[]]$Priority = @(),          # Copilot priority: "High", "High,Normal", "Low"
     [string]$From = "",
     [string]$Subject = "",
     [string]$Folder = "Inbox",
@@ -64,6 +64,8 @@ $VerbNames = @{ 102 = "replied"; 103 = "replied all"; 104 = "forwarded" }
 
 # A plain loop: this runs several times per email, where a pipeline costs about ten times more.
 function Split-List([string]$s) { return @(foreach ($part in ($s -split '[,;]')) { $part = $part.Trim(); if ($part) { $part } }) }
+# Recipient names are separated by semicolons only ("Last, First" is one name).
+function Split-Names([string]$s) { return @(foreach ($part in $s.Split(';')) { $part = $part.Trim(); if ($part) { $part } }) }
 
 # Body text for a batch: links as [URL-00N] (the same numbers outlook-read-body and outlook-links
 # use), invisible padding and runs of blank lines removed, cut at $Max characters (0 = no cap).
@@ -80,10 +82,10 @@ try {
     if ($Unread -and $Read) { throw "-Unread and -Read cannot be used together." }
     if ($Replied -and $NotReplied) { throw "-Replied and -NotReplied cannot be used together." }
     if ($Untagged -and $Category) { throw "-Untagged and -Category cannot be used together." }
-    $wantPriority = @(Split-List $Priority)
+    $wantPriority = @(Split-List ($Priority -join ","))
     foreach ($p in $wantPriority) { if ($p -notin "High", "Normal", "Low") { throw "-Priority takes High, Normal or Low (got '$p')." } }
-    $wantTags = @(Split-List $Category)
-    $skipTags = @(Split-List $ExcludeCategory)
+    $wantTags = @(Split-List ($Category -join ","))
+    $skipTags = @(Split-List ($ExcludeCategory -join ","))
     $both = @($wantTags | Where-Object { $_ -in $skipTags })
     if ($both.Count -gt 0) { throw "-Category and -ExcludeCategory both name '$($both -join "', '")'." }
     if ($BodyChars -lt 0) { throw "-BodyChars takes 0 (no cap) or a positive number of characters." }
@@ -123,7 +125,7 @@ try {
     $q = @()
     $d = '"urn:schemas:httpmail:datereceived"'
     if ($since) { $q += "$d >= '$($since.ToUniversalTime().ToString('g'))'" }
-    if ($until) { $q += "$d <= '$($until.ToUniversalTime().ToString('g'))'" }
+    if ($until) { $q += "$d < '$($until.AddMinutes(1).ToUniversalTime().ToString('g'))'" }
     if ($readState -eq "unread") { $q += '"urn:schemas:httpmail:read" = 0' }
     if ($readState -eq "read") { $q += '"urn:schemas:httpmail:read" = 1' }
     if ($tagState -eq "untagged") { $q += "$Keywords IS NULL" }
@@ -132,7 +134,7 @@ try {
     if ($Subject) { $q += """urn:schemas:httpmail:subject"" LIKE '%$(ConvertTo-DaslText $Subject)%'" }
     if ($From) {
         $s = ConvertTo-DaslText $From
-        $q += "(""urn:schemas:httpmail:fromname"" LIKE '%$s%' OR ""$($script:Prop.SenderSmtp)"" LIKE '%$s%')"
+        $q += "(""urn:schemas:httpmail:fromname"" LIKE '%$s%' OR ""$($script:Prop.SenderSmtp)"" LIKE '%$s%' OR ""urn:schemas:httpmail:fromemail"" LIKE '%$s%')"
     }
     $filter = if ($q.Count) { "@SQL=" + ($q -join " AND ") } else { "" }
     $cols = @($script:Prop.LongTermEntryID, "Subject", "SenderName", $script:Prop.SenderSmtp, "ReceivedTime",
@@ -145,6 +147,7 @@ try {
     # The rest (exact tags, replied state, Copilot priority) is checked on the rows.
     $now = Get-Date
     $list = New-Object System.Collections.Generic.List[object]
+    $cutNames = @{}   # emails whose recipient text was cut at 255 characters
     for ($i = 0; $i -lt $rowCount; $i++) {
         $tags = @(Split-List ([string]$rows[$i, 8]))
         if ($tagState -eq "tags" -and -not ($tags | Where-Object { $_ -in $wantTags })) { continue }
@@ -157,7 +160,7 @@ try {
         $prio = ConvertTo-CopilotPriority $rows[$i, 12]
         if ($wantPriority.Count -gt 0 -and $prio -notin $wantPriority) { continue }
 
-        $toNames = @(Split-List ([string]$rows[$i, 6])); $ccNames = @(Split-List ([string]$rows[$i, 7]))
+        $toNames = @(Split-Names ([string]$rows[$i, 6])); $ccNames = @(Split-Names ([string]$rows[$i, 7]))
         $you = if ($rows[$i, 15]) { "To" } elseif ($rows[$i, 16]) { "CC" }
         elseif ($null -eq $rows[$i, 15]) {
             # Flags missing (some item types): fall back to the display names.
@@ -191,6 +194,7 @@ try {
             Preview         = [string]$rows[$i, 14]   # formatted below, only for the rows shown
         }
         $list.Add($rec)
+        if (([string]$rows[$i, 6]).Length -ge 255 -or ([string]$rows[$i, 7]).Length -ge 255) { $cutNames[$rec.EntryID] = 1 }
     }
 
     $records = $list.ToArray()
@@ -208,6 +212,9 @@ try {
     foreach ($r in $shown) {
         $r.Preview = Format-Preview $r.Preview 160
         $r.WebLink = Get-MailWebLink -Namespace $Namespace -EntryID $r.EntryID -StoreID $storeId
+        if ($cutNames.ContainsKey($r.EntryID)) {
+            try { $n = 0; foreach ($rc in $Namespace.GetItemFromID($r.EntryID, $storeId).Recipients) { if ([int]$rc.Type -in 1, 2) { $n++ } }; $r.Recipients = $n } catch { }
+        }
         # Table text columns stop at 255 characters (long Message-IDs, e.g. Teams notices): read the item.
         if ($r.MessageID.Length -ge 255) {
             try { $r.MessageID = [string]$Namespace.GetItemFromID($r.EntryID, $storeId).PropertyAccessor.GetProperty($script:Prop.MessageID) } catch { }

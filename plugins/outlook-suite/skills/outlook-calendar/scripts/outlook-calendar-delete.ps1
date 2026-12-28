@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [int]$Index = 0,
@@ -28,7 +29,7 @@ try {
     if ($rec.Occurrence) { $scope = "this occurrence only" }
     elseif ($rec.Recurring) { $scope = "the ENTIRE SERIES (every occurrence)" }
     $details = [ordered]@{ Deletes = $scope }
-    if ($rec.Kind -eq "meeting") { $details.Note = "Attendees and the organizer are not notified." }
+    if ($rec.Kind -eq "meeting" -or $rec.Attendees -gt 0 -or [int]$item.MeetingStatus -eq 3) { $details.Note = "Attendees and the organizer are not notified." }
     if ((Confirm-CalendarAction -Action "delete" -Title "DELETE EVENT" -Item $item -Confirmed $Confirm -Details $details -What "the delete" -Json:$Json) -ne $true) { Write-CalendarPreview; exit 0 }
 
     $item.Delete()

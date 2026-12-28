@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [int]$Days = 7,
     [datetime]$DateFrom,
@@ -13,8 +14,8 @@ param(
     [switch]$Flagged,
     [ValidateSet("", "Low", "Normal", "High")]
     [string]$Importance = "",
-    [string]$Category = "",
-    [string]$Priority = "",          # Copilot priority: "High", "High,Normal", "Low"
+    [string[]]$Category = @(),
+    [string[]]$Priority = @(),          # Copilot priority: "High", "High,Normal", "Low"
     [string]$Folder = "Inbox",
     [switch]$AllStores,
     [int]$Limit = 50,
@@ -45,7 +46,7 @@ try {
     $query = @{
         Folder = $targetFolder; From = $range[0]; Subject = $Subject; Sender = $From; Recipient = $To
         BodyContains = $BodyContains; FastBody = $FastBody; UnreadOnly = $UnreadOnly; ReadOnly = $ReadOnly
-        HasAttachment = $HasAttachment; Flagged = $Flagged; Importance = $Importance; Category = $Category; Limit = $Limit
+        HasAttachment = $HasAttachment; Flagged = $Flagged; Importance = $Importance; Category = ($Category -join ","); Limit = $Limit
     }
     if ($range[1]) { $query.To = $range[1] }
     if ($want.Count) { $query.Limit = 100000 }   # filter by priority first, then apply -Limit
@@ -67,7 +68,7 @@ try {
     if ($HasAttachment) { $criteria += "Has attachments" }
     if ($Flagged) { $criteria += "Flagged" }
     if ($Importance) { $criteria += "Importance: $Importance" }
-    if ($Category) { $criteria += "Category: '$Category'" }
+    if ($Category) { $criteria += "Category: '$($Category -join ', ')'" }
     if ($want.Count) { $criteria += "Copilot priority: $($want -join ' or ')" }
 
     if ($Json) {

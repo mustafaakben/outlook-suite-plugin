@@ -65,24 +65,33 @@ try {
         XMailer       = (@(Get-Header $h "X-Mailer") -join "")
     }
     $warnings = @()
-    $fromDomain = if ($o.From -match '@([\w.-]+)') { $Matches[1].ToLower() } else { "" }
-    $retDomain = if ($o.ReturnPath -match '@([\w.-]+)') { $Matches[1].ToLower() } else { "" }
-    $replyDomain = if ($o.ReplyTo -match '@([\w.-]+)') { $Matches[1].ToLower() } else { "" }
+    # Domain of the real address: the one in <...>, not an address written inside the display name.
+    $domainOf = {
+        param([string]$text)
+        $found = [regex]::Matches($text, '<[^<>\s]*@([\w.-]+)>')
+        if ($found.Count -eq 0) { $found = [regex]::Matches($text, '@([\w.-]+)') }
+        if ($found.Count) { $found[$found.Count - 1].Groups[1].Value.ToLower() } else { "" }
+    }
+    $sameDomain = { param($a, $b) $a -eq $b -or $a.EndsWith(".$b") -or $b.EndsWith(".$a") }
+    $fromDomain = & $domainOf $o.From; $retDomain = & $domainOf $o.ReturnPath; $replyDomain = & $domainOf $o.ReplyTo
     if ($o.SPF -and $o.SPF -notmatch '^(pass|none)$') { $warnings += "SPF $($o.SPF)" }
     if ($o.DKIM -and $o.DKIM -notmatch '^(pass|none)$') { $warnings += "DKIM $($o.DKIM)" }
     if ($o.DMARC -and $o.DMARC -notmatch '^(pass|bestguesspass|none)$') { $warnings += "DMARC $($o.DMARC)" }
+    if ($o.CompAuth -eq "fail") { $warnings += "Microsoft's combined check failed (compauth=fail)" }
     if ($replyDomain -and $fromDomain -and $replyDomain -ne $fromDomain) { $warnings += "Reply-To domain ($replyDomain) differs from From ($fromDomain)" }
-    if ($retDomain -and $fromDomain -and -not ($retDomain.EndsWith($fromDomain) -or $fromDomain.EndsWith($retDomain))) { $warnings += "Return-Path domain ($retDomain) differs from From ($fromDomain) (normal for mailing services)" }
+    if ($retDomain -and $fromDomain -and -not (& $sameDomain $retDomain $fromDomain)) { $warnings += "Return-Path domain ($retDomain) differs from From ($fromDomain) (normal for mailing services)" }
+    $o.Checked = [bool]($o.SPF -or $o.DKIM -or $o.DMARC)
     $o.Warnings = $warnings
 
     if ($Json) { Write-Json $o; exit 0 }
     Write-Host "=== HEADERS SUMMARY ===" -ForegroundColor Cyan
     foreach ($k in $o.Keys) {
-        if ($k -eq "Warnings") { continue }
+        if ($k -in "Warnings", "Checked") { continue }
         $v = $o[$k]; if ("$v") { Write-Host ("  {0,-16} {1}" -f "${k}:", $v) }
     }
     if ($warnings.Count) { foreach ($w in $warnings) { Write-Host "  WARNING: $w" -ForegroundColor Yellow } }
-    else { Write-Host "  No authentication warnings." -ForegroundColor Green }
+    elseif ($o.Checked) { Write-Host "  No authentication warnings." -ForegroundColor Green }
+    if (-not $o.Checked) { Write-Host "  No SPF, DKIM or DMARC results in these headers, so the sender is not verified." -ForegroundColor Yellow }
     Write-Host "Full headers: -Raw" -ForegroundColor DarkGray
 }
 catch {

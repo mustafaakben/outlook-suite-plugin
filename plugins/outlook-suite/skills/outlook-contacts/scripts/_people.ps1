@@ -76,7 +76,11 @@ function Get-ContactRecords {
             $n = $table.GetRowCount()
             if ($n -eq 0) { continue }
             $rows = $table.GetArray($n)
-        } catch { continue }   # a mailbox that cannot be read now must not fail the whole list
+        } catch {
+            # Your own Contacts must be readable: an empty answer would look like "no such contact".
+            if ($f.EntryID -eq $Namespace.GetDefaultFolder(10).EntryID) { throw "Your Contacts folder could not be read: $($_.Exception.Message)" }
+            continue   # another mailbox that cannot be read now must not fail the whole list
+        }
         for ($i = 0; $i -lt $n; $i++) {
             if ([string]$rows[$i, 14] -notlike "IPM.Contact*") { continue }
             $rec = [ordered]@{
@@ -126,7 +130,7 @@ function Get-ContactTarget {
         return $item
     }
     if ($Index -gt 0) {
-        Write-Host "Note: -Index is the position in outlook-contacts-list.ps1 and shifts as contacts change. Prefer -EntryID." -ForegroundColor DarkGray
+        if (-not $Json) { Write-Host "Note: -Index is the position in outlook-contacts-list.ps1 and shifts as contacts change. Prefer -EntryID." -ForegroundColor DarkGray }
         $recs = Get-ContactRecords -Namespace $Namespace -Search $Search
         if ($Index -gt $recs.Count) { throw "No contact at -Index $Index ($($recs.Count) contacts$(if ($Search) { " matching '$Search'" }))." }
         return $Namespace.GetItemFromID($recs[$Index - 1].EntryID, $recs[$Index - 1].StoreID)
@@ -430,8 +434,9 @@ function Get-PersonMatchScore {
     if ($q -eq $n -or ($e -and $q -eq $e)) { return 100 }
     $words = @($n -split '[\s,.\-''()]+' | Where-Object { $_ })
     if ($e) { $words += @(($e.Split('@')[0]) -split '[.\-_]+' | Where-Object { $_ }) }
-    $all = $true
-    foreach ($t in ($q -split '\s+')) {
+    $tokens = @($q -split '[\s,.\-''()]+' | Where-Object { $_ })   # split like the names, so "Doe, Jane" works
+    $all = $tokens.Count -gt 0
+    foreach ($t in $tokens) {
         $hit = $false
         foreach ($w in $words) { if ($w.StartsWith($t)) { $hit = $true; break } }
         if (-not $hit) { $all = $false; break }
@@ -449,7 +454,7 @@ function Find-DirectoryNames {
     $seen = @{}
     # Native prefilter (array -like runs in C#): keep names containing every query word.
     $candidates = $Names
-    foreach ($t in ($Query.Trim() -split '\s+')) {
+    foreach ($t in @($Query -split '[\s,.\-''()]+' | Where-Object { $_ })) {
         $candidates = @($candidates -like ("*" + [Management.Automation.WildcardPattern]::Escape($t) + "*"))
     }
     foreach ($n in $candidates) {

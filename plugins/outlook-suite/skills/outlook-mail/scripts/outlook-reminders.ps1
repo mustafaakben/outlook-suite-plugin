@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [ValidateSet("List", "Snooze", "Dismiss")]
     [string]$Action = "List",
@@ -45,7 +46,7 @@ try {
         $o
       })
     }
-    $list = Get-ReminderList
+    $list = @(Get-ReminderList)
 
     if ($Action -eq "List") {
         if ($Json) { Write-Json ([ordered]@{ count = $list.Count; reminders = $list }); exit 0 }
@@ -62,14 +63,14 @@ try {
     function Select-Targets($l) {
         @(if ($All) { $l | Where-Object { $_.Visible } }
             elseif ($Index) { $l | Where-Object { $_.Index -eq $Index } }
-            elseif ($Caption) { $l | Where-Object { $_.Caption -like "*$Caption*" } })
+            elseif ($Caption) { $l | Where-Object { ([string]$_.Caption).IndexOf($Caption, [StringComparison]::OrdinalIgnoreCase) -ge 0 } })
     }
-    $targets = Select-Targets $list
+    $targets = @(Select-Targets $list)
     if ($targets.Count -eq 0) {
         # Outlook changes the Reminders collection while it fires reminders; look once more.
         Start-Sleep -Seconds 2
-        $list = Get-ReminderList
-        $targets = Select-Targets $list
+        $list = @(Get-ReminderList)
+        $targets = @(Select-Targets $list)
     }
     if ($targets.Count -eq 0) { Stop-WithError "No matching reminder. Use -Index (see -Action List), -Caption, or -All (due ones)." }
 

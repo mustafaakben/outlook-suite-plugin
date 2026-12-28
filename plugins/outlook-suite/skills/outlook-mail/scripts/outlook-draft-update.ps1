@@ -1,4 +1,5 @@
-﻿param(
+﻿[CmdletBinding()]
+param(
     [string]$EntryID = "",
     [int]$Index = 0,
     [string]$To = "",
@@ -52,6 +53,17 @@ try {
     }
 
     $changes = @()
+    # Attachments go first, matched against the draft as it is now: numbers do not shift, and a new
+    # file with the same name (added below) is not the one removed.
+    $drop = @(foreach ($ra in $RemoveAttachment) {
+        $hit = 0
+        for ($i = $mail.Attachments.Count; $i -ge 1; $i--) { if ("$i" -eq "$ra" -or $mail.Attachments.Item($i).FileName -ieq $ra) { $hit = $i; break } }
+        if (-not $hit) { throw "No attachment '$ra' on this draft." }
+        $hit
+    })
+    foreach ($i in ($drop | Sort-Object -Unique -Descending)) {
+        $a = $mail.Attachments.Item($i); $changes += "removed attachment $($a.FileName)"; $a.Delete()
+    }
     $fields = @{}
     foreach ($k in "To", "CC", "BCC", "Subject", "Account", "Importance", "Sensitivity") {
         if ($PSBoundParameters.ContainsKey($k) -and $PSBoundParameters[$k]) { $fields[$k] = $PSBoundParameters[$k]; $changes += $k }
@@ -62,16 +74,8 @@ try {
         foreach ($addr in ($pair[0] -split ';')) { if ($addr.Trim()) { $r = $mail.Recipients.Add($addr.Trim()); $r.Type = $pair[1]; $changes += "recipient added" } }
     }
 
-    foreach ($ra in $RemoveAttachment) {
-        $removed = $false
-        for ($i = $mail.Attachments.Count; $i -ge 1; $i--) {
-            $a = $mail.Attachments.Item($i)
-            if ("$i" -eq "$ra" -or $a.FileName -ieq $ra) { $a.Delete(); $removed = $true; $changes += "removed attachment $($a.FileName)"; break }
-        }
-        if (-not $removed) { throw "No attachment '$ra' on this draft." }
-    }
-
     if ($Body -or $HtmlFile) {
+        if (($HTML -or $HtmlFile) -and [int]$mail.BodyFormat -ne 2) { $mail.BodyFormat = 2 }
         $isHtml = [int]$mail.BodyFormat -eq 2
         if ($isHtml) {
             $content = Get-ComposeBody -Body $Body -HTML:$HTML -HtmlFile $HtmlFile -Native:(-not $HTML -and -not $HtmlFile)
@@ -85,7 +89,7 @@ try {
             } elseif ($hasBlock -or $mail.ConversationIndex.Length -gt 44) {
                 # Reply/forward draft: replace only our block above the thread (or insert it).
                 Set-ReplyBlock -Item $mail -Html $content.Html
-                $changes += "reply text replaced"
+                $changes += $(if ($hasBlock) { "reply text replaced" } else { "text added at the top; the text already there was kept, check the draft" })
             } else {
                 $mail.HTMLBody = $content.Html
                 $changes += "body replaced"

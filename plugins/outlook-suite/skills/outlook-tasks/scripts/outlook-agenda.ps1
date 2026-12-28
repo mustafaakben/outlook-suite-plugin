@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$Day = "today",
     [switch]$Week,
@@ -143,8 +144,8 @@ try {
         Write-Json ([ordered]@{
             from = $from.ToString("yyyy-MM-dd"); to = $to.AddDays(-1).ToString("yyyy-MM-dd"); counts = $counts
             days = $jsonDays
-            tasks = [ordered]@{ due = (& $taskJson $tasksDue); overdue = (& $taskJson $tasksOver) }
-            flaggedMail = [ordered]@{ due = (& $taskJson $mailDue); overdue = (& $taskJson $mailOver) }
+            tasks = [ordered]@{ due = @(& $taskJson $tasksDue); overdue = @(& $taskJson $tasksOver) }
+            flaggedMail = [ordered]@{ due = @(& $taskJson $mailDue); overdue = @(& $taskJson $mailOver) }
             priorityMail = @($priority | Select-Object -First $Limit | ForEach-Object { $o = ConvertTo-JsonRecord $_; $o })
         }) -Depth 10
         exit 0

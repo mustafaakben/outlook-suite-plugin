@@ -29,12 +29,16 @@ try {
     if ($End -le $Start) { throw "End time must be later than start time." }
     $null = Connect-Outlook
 
-    # FreeBusy strings start at midnight of the start date, one character per interval.
-    $first = [int][Math]::Floor(($Start - $Start.Date).TotalMinutes / $IntervalMinutes)
-    $slots = [int][Math]::Ceiling(($End - $Start).TotalMinutes / $IntervalMinutes)
+    # FreeBusy strings start at midnight of the start date, one character per interval of ELAPSED
+    # time, so differences are taken in UTC (right on clock-change days too). The grid begins at
+    # the interval that contains -Start.
+    $midnightUtc = $Start.Date.ToUniversalTime()
+    $first = [int][Math]::Floor(($Start.ToUniversalTime() - $midnightUtc).TotalMinutes / $IntervalMinutes)
+    $slots = [int][Math]::Ceiling(($End.ToUniversalTime() - $midnightUtc).TotalMinutes / $IntervalMinutes) - $first
+    $gridStartUtc = $midnightUtc.AddMinutes($first * $IntervalMinutes)
 
     $rows = New-Object System.Collections.Generic.List[object]
-    foreach ($text in (Split-AttendeeList $Attendees)) {
+    foreach ($text in (Split-AttendeeList $Attendees $Namespace)) {
         $a = Resolve-CalendarAttendee -Namespace $Namespace -Text $text
         $row = [ordered]@{ Input = $text; Name = $a.Name; Email = $a.Email; Resolved = $a.Resolved; Status = ""; Note = $a.Note }
         if ($a.Resolved) {
@@ -49,7 +53,7 @@ try {
     if ($Json) {
         # .ToArray(), not @($rows): @() over a List of ordered dictionaries fails in PowerShell 7
         # with "Argument types do not match".
-        $isoStart = Format-MailDateIso $Start; $isoEnd = Format-MailDateIso $End
+        $isoStart = Format-MailDateIso $gridStartUtc.ToLocalTime(); $isoEnd = Format-MailDateIso $End
         $o = [ordered]@{ Start = $isoStart; End = $isoEnd; IntervalMinutes = $IntervalMinutes }
         $o.Legend = "0 free, 1 tentative, 2 busy, 3 out of office, 4 working elsewhere"
         $o.People = $rows.ToArray()
@@ -61,7 +65,7 @@ try {
     $w = 24
     Write-Host ("{0,-$w}" -f "Person") -NoNewline -ForegroundColor Cyan
     Write-Host " | " -NoNewline
-    for ($i = 0; $i -lt $slots; $i++) { Write-Host ("{0,-6}" -f $Start.AddMinutes($i * $IntervalMinutes).ToString("h:mm")) -NoNewline -ForegroundColor Gray }
+    for ($i = 0; $i -lt $slots; $i++) { Write-Host ("{0,-6}" -f $gridStartUtc.AddMinutes($i * $IntervalMinutes).ToLocalTime().ToString("h:mm")) -NoNewline -ForegroundColor Gray }
     Write-Host ""
     Write-Host ("-" * ($w + 3 + $slots * 6)) -ForegroundColor Gray
     foreach ($r in $rows) {

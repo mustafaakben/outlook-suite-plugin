@@ -2,7 +2,6 @@ param(
     [Parameter(Position = 0)]
     [string]$Query = "",
     [int]$Limit = 10,
-    [ValidateSet("Contacts", "Directory", "Recent")]
     [string[]]$Sources = @("Contacts", "Directory", "Recent"),
     [int]$Days = 180,
     [switch]$Detail,
@@ -38,6 +37,10 @@ param(
 
 . (Join-Path $PSScriptRoot "_common.ps1")
 . (Join-Path $PSScriptRoot "_people.ps1")
+
+# -Sources "Contacts,Recent" arrives as one text through -File, so split it here.
+$Sources = @($Sources | ForEach-Object { $_ -split '[,;\s]+' } | Where-Object { $_ })
+foreach ($s in $Sources) { if ($s -notin "Contacts", "Directory", "Recent") { Stop-WithError "-Sources takes Contacts, Directory or Recent (got '$s')." } }
 
 if (-not $Query -and -not $RefreshDirectory -and -not $Members -and -not $Org -and -not $Department -and -not $Title) {
     Stop-WithError "Give a name, partial name or email." -Hint "Example: outlook-people.ps1 ""jane doe"""

@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$Subject = "",
     [string]$From = "",

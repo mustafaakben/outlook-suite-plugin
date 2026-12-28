@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [datetime]$From,
     [switch]$Next,
@@ -53,8 +54,8 @@ try {
         Conflicts = @($events | Where-Object { $_.ConflictsWith.Count -gt 0 }).Count
     }
 
+    if ($Detail) { Add-CalendarEntryIds -Namespace $Namespace -Records $events }
     if ($Json) {
-        if ($Detail) { Add-CalendarEntryIds -Namespace $Namespace -Records $events }
         $o = [ordered]@{ From = Format-MailDateIso $monday; To = Format-MailDateIso $end; MaxPerDay = $MaxPerDay }
         $o.Totals = $totals
         $o.Days = @($dayList | ForEach-Object {
@@ -85,6 +86,7 @@ try {
                 $flag = if ($e.ConflictsWith.Count) { "  CONFLICT" } else { "" }
                 $c = if ($e.Kind -in @("meeting", "firm")) { "White" } else { "DarkGray" }
                 Write-Host ("            {0,-8} {1,-8} {2,-8} {3}{4}" -f $e.Start.ToString("h:mm tt"), $e.End.ToString("h:mm tt"), $e.Kind, $e.Subject, $flag) -ForegroundColor $c
+                if ($e.EntryID) { Write-Host "                EntryID: $($e.EntryID)" -ForegroundColor DarkGray }
             }
         }
     }

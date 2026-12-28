@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [int]$Index = 0,
@@ -18,11 +19,13 @@ param(
     [switch]$ClearDueDate,
     [string]$Categories = $null,
     [switch]$IncludeCompleted,
+    [switch]$Confirm,
     [switch]$Json
 )
 
 # Outlook Task Update: change a task's subject, dates, status, priority, progress, body,
 # reminder or categories. Only the fields you pass are changed.
+# A task shared with other people (assigned, or with completion reports) previews unless -Confirm.
 # Usage: .\outlook-tasks-update.ps1 -EntryID "00000000..." -Subject "New Title" (preferred)
 # Usage: .\outlook-tasks-update.ps1 -Index 1 -Subject "New Title" (position in outlook-tasks-list.ps1 order)
 # Status: .\outlook-tasks-update.ps1 -EntryID "00000000..." -Status InProgress -PercentComplete 50
@@ -54,6 +57,9 @@ try {
     $null = Connect-Outlook
     $task = Resolve-TaskItem -Namespace $Namespace -EntryID $EntryID -Index $Index -IncludeCompleted:$IncludeCompleted
 
+    if ((Test-TaskShared $task) -and (Confirm-TaskAction -Action "send" -Title "UPDATE SHARED TASK" -Task $task -Confirmed $Confirm -What "the update (other people are on this task, so Outlook can email them)" -Json:$Json) -ne $true) {
+        if ($script:TaskPreviewJson) { Write-Json $script:TaskPreviewJson }; exit 0
+    }
     $changes = [ordered]@{}
     $before = ConvertTo-TaskRecord $task
     if ($Subject) { $task.Subject = $Subject; $changes.Subject = "'$($before.Subject)' -> '$Subject'" }

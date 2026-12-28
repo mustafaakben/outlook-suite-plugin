@@ -72,18 +72,18 @@ try {
             $s.NotesPage.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text = "Speaker $MarkN"
             $pr.SaveAs((Join-Path $tmp "fx.pptx"), 24); $pr.SaveAs((Join-Path $tmp "fx.ppt"), 1); $pr.Close()
         }
-        finally { $p.Quit() }
+        finally { if ($p.Presentations.Count -eq 0) { $p.Quit() } }   # PowerPoint runs once: never quit one that has a file open
         [IO.File]::WriteAllText((Join-Path $tmp "fx.txt"), "plain $MarkA")
         [IO.File]::WriteAllText((Join-Path $tmp "fx.html"), "<html><style>.x{}</style><body><p>web $MarkA</p><p>&amp; $MarkB</p></body></html>")
         [IO.File]::WriteAllBytes((Join-Path $tmp "fx.bin"), [byte[]](1..64))
         $m = $Application.CreateItem(0); $m.Subject = "[suite-test] inner $MarkA"; $m.Body = "inner body $MarkB"; $m.SaveAs((Join-Path $tmp "fx.msg"), 9)
         [void][Runtime.InteropServices.Marshal]::ReleaseComObject($m)
         # Let go of the fixture builders' COM objects so their Office processes exit; stop any
-        # that this test started and that still linger.
+        # that this test started and that still linger. One with a window may be the user's: leave it.
         $d = $t = $wb = $ws = $pr = $s = $w = $x = $p = $null
         [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
         for ($i = 0; $i -lt 10 -and @(Get-Process WINWORD, EXCEL, POWERPNT -ErrorAction SilentlyContinue | Where-Object { $officePids -notcontains $_.Id }).Count; $i++) { Start-Sleep -Seconds 1 }
-        Get-Process WINWORD, EXCEL, POWERPNT -ErrorAction SilentlyContinue | Where-Object { $officePids -notcontains $_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process WINWORD, EXCEL, POWERPNT -ErrorAction SilentlyContinue | Where-Object { $officePids -notcontains $_.Id -and $_.MainWindowHandle -eq 0 } | Stop-Process -Force -ErrorAction SilentlyContinue
         $officeBefore = Get-OfficeCount
         Check "fixtures built (11 files)" (@(Get-ChildItem $tmp).Count -eq 11) "files=$(@(Get-ChildItem $tmp).Count)"
 
@@ -107,7 +107,7 @@ try {
         $j = JsonOf (Run "outlook-attachment-read.ps1" @("-FilePath", (Join-Path $tmp "fx.docx"), "-MaxChars", "10", "-Json")); $a = @($j.Attachments)[0]
         Check "-MaxChars cuts and reports the full length" ($a.Truncated -and $a.Text.Length -eq 10 -and $a.Chars -gt 10)
         $r = Run "outlook-attachment-read.ps1" @("-FilePath", (Join-Path $tmp "fx.bin"), "-Json"); $a = @((JsonOf $r).Attachments)[0]
-        Check "binary file: reported as not readable, exit 0" ($r.Exit -eq 0 -and $a.Error -match "not readable")
+        Check "binary file: reported as not readable in JSON, exit 1" ($r.Exit -eq 1 -and $a.Error -match "not readable")
         $r = Run "outlook-attachment-read.ps1" @("-FilePath", (Join-Path $tmp "nope.docx"))
         Check "missing file: clear error, exit 1" ($r.Exit -eq 1 -and $r.Out -match "Error")
         $r = Run "outlook-attachment-read.ps1" @("-FilePath", (Join-Path $tmp "fx.docx"))

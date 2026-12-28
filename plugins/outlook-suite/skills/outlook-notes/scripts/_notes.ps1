@@ -99,7 +99,7 @@ function Resolve-NoteItem {
         return $item
     }
     if ($Index -gt 0) {
-        Write-Host "Note: -Index is volatile (positions shift as notes change). Prefer -EntryID." -ForegroundColor DarkGray
+        if (-not $Json) { Write-Host "Note: -Index is volatile (positions shift as notes change). Prefer -EntryID." -ForegroundColor DarkGray }
         $recs = Get-NoteRecords -Namespace $Namespace -Color $Color -Search $Search -Category $Category
         if ($Index -gt $recs.Count) { throw "No note at -Index $Index ($($recs.Count) notes match). Use -EntryID from outlook-notes-list.ps1." }
         return (Get-OutlookItem -Namespace $Namespace -EntryID $recs[$Index - 1].EntryID)

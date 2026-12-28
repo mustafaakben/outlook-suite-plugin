@@ -147,7 +147,7 @@ function Resolve-TaskItem {
         throw "That EntryID is not a task (item class $class). Use outlook-tasks-list.ps1 to get task EntryIDs."
     }
     if ($Index -gt 0) {
-        Write-Host "Note: -Index is volatile (positions shift as tasks change). Prefer -EntryID." -ForegroundColor DarkGray
+        if (-not $Json) { Write-Host "Note: -Index is volatile (positions shift as tasks change). Prefer -EntryID." -ForegroundColor DarkGray }
         $recs = (Get-TaskRecords -Namespace $Namespace -IncludeCompleted:$IncludeCompleted).Records
         if ($Index -gt $recs.Count) { throw "No task at -Index $Index ($($recs.Count) tasks). Use -EntryID from outlook-tasks-list.ps1." }
         return (Get-OutlookItem -Namespace $Namespace -EntryID $recs[$Index - 1].EntryID)
@@ -290,6 +290,15 @@ function Write-TaskResult {
     }
     Write-TaskRecord $rec "=== $Title ==="
     foreach ($k in $Changes.Keys) { Write-Host "  ${k}: $($Changes[$k])" -ForegroundColor Cyan }
+}
+
+# True when other people are on this task (assigned by or to someone, or completion reports go to
+# someone): Outlook can email them when it is changed or completed. Unreadable counts as true.
+function Test-TaskShared($Task) {
+    # PowerShell reads a COM property of a lost item as $null instead of failing.
+    try { if ($null -eq $Task.DelegationState) { return $true } } catch { return $true }
+    try { return [bool]([string]$Task.Delegator) -or [bool]([string]$Task.StatusOnCompletionRecipients) -or [int]$Task.DelegationState -ne 0 }
+    catch { return $true }
 }
 
 # Preview of an irreversible task action, then the confirm gate. Returns $true to proceed.

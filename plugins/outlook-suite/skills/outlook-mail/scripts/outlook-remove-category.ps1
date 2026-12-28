@@ -1,3 +1,4 @@
+[CmdletBinding(PositionalBinding = $false)]   # a stray argument fails instead of landing in another parameter
 param(
     [string]$EntryID = "",
     [string]$StoreID = "",

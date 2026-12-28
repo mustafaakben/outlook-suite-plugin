@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [string]$StoreID = "",
@@ -18,7 +19,18 @@ param(
 
 try {
     $null = Connect-Outlook
+    if (-not $Confirm -and $EntryID -and (Test-ConfirmRequired -Action "delete")) {
+        $waiting = Get-OutboxEntryIds $Namespace
+        if ($waiting.ContainsKey($EntryID.ToUpperInvariant())) {
+            Write-Host "=== DELETE FROM OUTBOX (PREVIEW) ===" -ForegroundColor Yellow
+            Write-Host "  Subject: $($waiting[$EntryID.ToUpperInvariant()])" -ForegroundColor Yellow
+            Write-Host "  This email is waiting to be sent. Deleting it cancels the send."
+            $null = Approve-Action -Action "delete" -Confirmed $false -What "the delete"
+            exit 0
+        }
+    }
     $email = Get-OutlookItem -Namespace $Namespace -EntryID $EntryID -StoreID $StoreID -Index $Index -Days $Days
+    if (-not $Permanent -and (Test-InDeletedItems $email.Parent)) { Stop-WithError "This email is already in Deleted Items; deleting it again removes it for good. Nothing was deleted." "Add -Permanent if that is what you want." }
     $mode = if ($Permanent) { "PERMANENT DELETE (cannot be undone)" } else { "DELETE (move to Deleted Items)" }
     if ((Confirm-ItemAction -Action "delete" -Title $mode -Item $email -Confirmed $Confirm -What "the delete") -ne $true) { exit 0 }
 

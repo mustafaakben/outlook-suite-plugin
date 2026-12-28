@@ -1,4 +1,5 @@
-﻿param(
+﻿[CmdletBinding()]
+param(
     [string]$EntryID = "",
     [string]$StoreID = "",
     [int]$Index = 0,
@@ -29,7 +30,7 @@
 # Default: saves ONE reply draft and prints its EntryID (nothing is sent).
 #   Update that draft instead of making another: -DraftEntryID <draft EntryID> -Body "..."
 #   (replacing the text is an edit: previews unless -Confirm).
-#   Send: -Send -Confirm (or -Confirm alone, as before). Outward-facing: previews unless confirmed.
+#   Send: -Send -Confirm (both). Outward-facing: with -Send alone the draft is saved, not sent.
 # -RemoveAutoSignature drops the signature Outlook inserts automatically into replies
 # (useful when your text already ends with your own signature).
 #
@@ -45,7 +46,7 @@
 
 try {
     $null = Connect-Outlook
-    $wantSend = $Send -or ($Confirm -and -not $DraftEntryID -and -not $PSBoundParameters.ContainsKey("Send"))
+    $wantSend = [bool]$Send   # -Confirm alone never sends
     $original = ""
 
     if ($DraftEntryID) {
@@ -77,6 +78,8 @@ try {
                 exit 0
             }
         }
+        # HTML text needs an HTML reply; the original may be plain text.
+        if ($isNew -and ($HTML -or $HtmlFile) -and [int]$mail.BodyFormat -ne 2) { $mail.BodyFormat = 2 }
         if ([int]$mail.BodyFormat -eq 2) {
             $content = Get-ComposeBody -Body $Body -HTML:$HTML -HtmlFile $HtmlFile -Native:(-not $HTML -and -not $HtmlFile)
             Set-ReplyBlock -Item $mail -Html $content.Html -RemoveAutoSignature:$RemoveAutoSignature
@@ -92,7 +95,7 @@ try {
     foreach ($f in $Attachment) {
         if (-not $f) { continue }
         if (-not (Test-Path -LiteralPath $f)) { throw "Attachment not found: $f" }
-        [void]$mail.Attachments.Add((Resolve-Path -LiteralPath $f).Path)
+        [void]$mail.Attachments.Add((Resolve-Path -LiteralPath $f).ProviderPath)
     }
     Assert-OutlookRecipients $mail
 
@@ -101,7 +104,7 @@ try {
         if (-not ($Confirm -or -not (Test-ConfirmRequired -Action "send"))) {
             $mail.Save()
             Write-ComposeSummary -Mail $mail -Title "$kind DRAFT SAVED (not sent)" -Original $original -Json:$Json -Action "reply"
-            if (-not $Json) { Approve-Action -Action "send" -Confirmed $false -What "sending" | Out-Null }
+            if (-not $Json) { Write-Host "NOT SENT. To send this draft: -DraftEntryID <EntryID above> -Send -Confirm (repeating the first command would make a second message)." -ForegroundColor Yellow }
             exit 0
         }
         $summary = Get-ComposeSummary -Mail $mail -Sent   # read before Send(): Outlook invalidates the item

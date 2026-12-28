@@ -99,6 +99,7 @@ function Connect-Outlook {
     if ($global:OutlookSuite) {
         $global:OutlookSuite.App = $app
         $global:OutlookSuite.Namespace = $ns
+        $global:OutlookSuite.People = $null   # holds folder objects of the old session
     }
     # Plain assignment: Set-Variable inspects the Outlook objects it is given (20 ms or more).
     $script:Outlook = $app
@@ -268,12 +269,12 @@ function Resolve-OutlookFolder {
     $cache = Get-FolderCache
     $key = "$($Path.ToLowerInvariant())|$([bool]$AllStores)"
     if ($cache.ContainsKey($key)) {
-        # Use the cached folder only if it still has the requested name (it may have been
-        # renamed or moved since; the warm host keeps this cache across calls).
+        # Use the cached folder only if it still has the requested name and place (it may have been
+        # renamed, moved or deleted since; the warm host keeps this cache across calls).
         $last = ($Path.Trim().TrimEnd('\', '/') -split '[\\/]')[-1]
         try {
             $hit = $Namespace.GetFolderFromID($cache[$key][0], $cache[$key][1])
-            if ($hit.Name -ieq $last -or $script:WellKnownFolders.ContainsKey($last.ToLowerInvariant())) { return $hit }
+            if (($hit.Name -ieq $last -or $script:WellKnownFolders.ContainsKey($last.ToLowerInvariant())) -and $hit.FolderPath -eq $cache[$key][2]) { return $hit }
         } catch { }
         $cache.Remove($key)
     }
@@ -316,7 +317,7 @@ function Resolve-OutlookFolder {
         throw "Folder '$Path' not found. Use outlook-folders.ps1 to see folder paths (add -AllStores to include public folders)."
     }
     # Only the warm host lives long enough to reuse this; a standalone call skips the two id reads.
-    if (Test-InOutlookHost) { $cache[$key] = @($folder.EntryID, $folder.StoreID) }
+    if (Test-InOutlookHost) { $cache[$key] = @($folder.EntryID, $folder.StoreID, $folder.FolderPath) }
     return $folder
 }
 
@@ -350,7 +351,7 @@ function Get-OutlookItem {
         throw "No item found with EntryID $($EntryID.Substring(0, [Math]::Min(16, $EntryID.Length)))... It may have been moved (moving can change the EntryID) or deleted. Run outlook-find.ps1 again to get a current EntryID."
     }
     if ($Index -gt 0) {
-        Write-Host "Note: -Index is volatile (positions shift as mail arrives). Prefer -EntryID." -ForegroundColor DarkGray
+        if (-not $Json) { Write-Host "Note: -Index is volatile (positions shift as mail arrives). Prefer -EntryID." -ForegroundColor DarkGray }
         $f = Resolve-OutlookFolder -Namespace $Namespace -Path $Folder
         $since = Format-JetDate (Get-Date).AddDays(-$Days)
         $items = $f.Items.Restrict("[$DateProperty] >= '$since'")
@@ -359,6 +360,25 @@ function Get-OutlookItem {
         throw "No item at -Index $Index in '$Folder' for the last $Days days ($($items.Count) items). Use -EntryID from outlook-find.ps1."
     }
     throw "Provide -EntryID (preferred), -MessageID or -Index to choose an email."
+}
+
+# True when a folder is Deleted Items or inside it. Deleting there is permanent.
+function Test-InDeletedItems($Folder) {
+    $deleted = $null; try { $deleted = $Folder.Store.GetDefaultFolder(3).FolderPath } catch { }
+    return [bool]($deleted -and ($Folder.FolderPath -eq $deleted -or $Folder.FolderPath.StartsWith("$deleted\", [StringComparison]::OrdinalIgnoreCase)))
+}
+
+# EntryIDs of everything waiting in the Outbox of every mailbox -> subject. Read through a Table on
+# purpose: opening an item that waits in the Outbox stops it from being sent.
+function Get-OutboxEntryIds($Namespace) {
+    $ids = @{}
+    foreach ($s in (Get-SearchStores -Namespace $Namespace)) {
+        $outbox = $null; try { $outbox = Invoke-ComMethod $s "GetDefaultFolder" @(4) } catch { }
+        if (-not $outbox) { continue }
+        try { $found = Read-FolderTable -Folder $outbox -Columns @("Subject", $script:Prop.LongTermEntryID) } catch { continue }   # an unreadable shared mailbox
+        for ($i = 0; $i -lt $found.Total; $i++) { if ($found.Rows[$i, 1] -is [byte[]]) { $ids[(ConvertTo-HexId $found.Rows[$i, 1])] = [string]$found.Rows[$i, 0] } }
+    }
+    return $ids
 }
 
 # The email with this Internet Message-ID, wherever it is now: every mail folder of each mailbox,
@@ -696,6 +716,18 @@ $script:Prop = @{
 
 function ConvertTo-DaslText([string]$s) { return $s.Replace("'", "''") }
 
+# The display name Outlook has for an address ("" for plain names and unknown addresses).
+function Get-RecipientDisplayName([string]$Address) {
+    if ($Address -notmatch '@') { return "" }
+    if (-not $script:RecipientNames) { $script:RecipientNames = @{} }
+    if (-not $script:RecipientNames.ContainsKey($Address)) {
+        $name = ""
+        try { $r = $Namespace.CreateRecipient($Address); if ($r.Resolve()) { $name = [string]$r.AddressEntry.Name } } catch { }
+        $script:RecipientNames[$Address] = $name
+    }
+    return $script:RecipientNames[$Address]
+}
+
 # Build a DASL filter (all comparisons by namespace; dates in UTC as DASL requires).
 function New-MailDaslFilter {
     param(
@@ -707,13 +739,17 @@ function New-MailDaslFilter {
     $q = @()
     $d = '"urn:schemas:httpmail:datereceived"'
     if ($From) { $q += "$d >= '$($From.ToUniversalTime().ToString('g'))'" }
-    if ($To) { $q += "$d <= '$($To.ToUniversalTime().ToString('g'))'" }
+    if ($To) { $q += "$d < '$($To.AddMinutes(1).ToUniversalTime().ToString('g'))'" }   # through the end of that minute
     if ($Subject) { $q += """urn:schemas:httpmail:subject"" LIKE '%$(ConvertTo-DaslText $Subject)%'" }
     if ($Sender) {
         $s = ConvertTo-DaslText $Sender
         $q += "(""urn:schemas:httpmail:fromname"" LIKE '%$s%' OR ""$($script:Prop.SenderSmtp)"" LIKE '%$s%' OR ""urn:schemas:httpmail:fromemail"" LIKE '%$s%')"
     }
-    if ($Recipient) { $q += """urn:schemas:httpmail:displayto"" LIKE '%$(ConvertTo-DaslText $Recipient)%'" }
+    if ($Recipient) {
+        # The To line holds display names, so an address is also searched by the name Outlook has for it.
+        $who = @($Recipient; Get-RecipientDisplayName $Recipient) | Where-Object { $_ } | Select-Object -Unique
+        $q += "(" + (@($who | ForEach-Object { """urn:schemas:httpmail:displayto"" LIKE '%$(ConvertTo-DaslText $_)%'" }) -join " OR ") + ")"
+    }
     if ($UnreadOnly) { $q += """urn:schemas:httpmail:read"" = 0" }
     if ($ReadOnly) { $q += """urn:schemas:httpmail:read"" = 1" }
     if ($HasAttachment) { $q += """urn:schemas:httpmail:hasattachment"" = 1" }
@@ -722,7 +758,8 @@ function New-MailDaslFilter {
         $map = @{ "Low" = 0; "Normal" = 1; "High" = 2 }
         $q += """urn:schemas:httpmail:importance"" = $($map[$Importance])"
     }
-    if ($Category) { $q += """urn:schemas-microsoft-com:office:office#Keywords"" LIKE '%$(ConvertTo-DaslText $Category)%'" }
+    $tags = @($Category -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })   # "@A,@B" = any of them
+    if ($tags.Count) { $q += "(" + (@($tags | ForEach-Object { """urn:schemas-microsoft-com:office:office#Keywords"" LIKE '%$(ConvertTo-DaslText $_)%'" }) -join " OR ") + ")" }
     if ($BodyIndexed) { $q += """urn:schemas:httpmail:textdescription"" ci_phrasematch '$(ConvertTo-DaslText $BodyIndexed)'" }
     if ($q.Count -eq 0) { return "" }
     return "@SQL=" + ($q -join " AND ")
@@ -824,19 +861,19 @@ function Find-MailRecords {
     if ($filter) { $items = $Folder.Items.Restrict($filter) }
     $items.Sort("[ReceivedTime]", $true)
     $hits = New-Object System.Collections.Generic.List[string]
-    $scanned = 0
+    $scanned = 0; $stopped = ""   # why the scan ended early, so a partial total is never shown as the whole
     foreach ($it in $items) {
+        if ($scanned -ge $MaxScan) { $stopped = "only the newest $MaxScan emails were searched; narrow the dates or use -FastBody"; break }
         $scanned++
-        if ($scanned -gt $MaxScan) { break }
-        try { if ($it.Body -like "*$BodyContains*") { $hits.Add($it.EntryID) } } catch { }
-        if ($hits.Count -ge $Limit) { break }
+        try { if (([string]$it.Body).IndexOf($BodyContains, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $hits.Add($it.EntryID) } } catch { }
+        if ($hits.Count -ge $Limit) { $stopped = "the search stopped at -Limit $Limit; there may be more"; break }
     }
-    if ($hits.Count -eq 0) { return [pscustomobject]@{ Total = 0; Records = @(); Scanned = $scanned } }
+    if ($hits.Count -eq 0) { return [pscustomobject]@{ Total = 0; Records = @(); Scanned = $scanned; Truncated = $stopped } }
     # Re-read the hits through the table so records have the same shape as other searches.
     $all = Get-MailTableRecords -Folder $Folder -Filter $filter -Limit 100000 -CopilotPriority:$CopilotPriority
     $keep = @{}; foreach ($h in $hits) { $keep[$h] = $true }
     $records = @($all.Records | Where-Object { $keep.ContainsKey($_.EntryID) })
-    return [pscustomobject]@{ Total = $records.Count; Records = $records; Scanned = $scanned }
+    return [pscustomobject]@{ Total = $records.Count; Records = $records; Scanned = $scanned; Truncated = $stopped }
 }
 
 # All mail folders under a root (breadth-first), skipping calendar/contacts/tasks/notes folders.
@@ -902,12 +939,14 @@ function Write-MailList {
         Write-Host ""
     }
     if ($n -eq 0) {
-        Write-Host "No matching emails found. Try a larger -Days, fewer filters, or another -Folder (outlook-folders.ps1)." -ForegroundColor Gray
+        if ($Result.Total -gt 0) { Write-Host "$($Result.Total) matching emails, none shown (-Limit $Limit)." -ForegroundColor Gray }
+        else { Write-Host "No matching emails found. Try a larger -Days, fewer filters, or another -Folder (outlook-folders.ps1)." -ForegroundColor Gray }
     } else {
         $more = if ($Result.Total -gt $n) { " of $($Result.Total) matching; raise -Limit for more" } else { "" }
         Write-Host "=== Showing $n$more ===" -ForegroundColor Cyan
         Write-Host "Next: outlook-read-body.ps1 -EntryID <EntryID> | outlook-conversation.ps1 -EntryID <EntryID> | outlook-reply.ps1 -EntryID <EntryID> ..." -ForegroundColor DarkGray
     }
+    if ($Result.Truncated) { Write-Host "Not complete: $($Result.Truncated)." -ForegroundColor Yellow }
 }
 
 # JSON rendering of list results.
@@ -919,7 +958,10 @@ function Write-MailListJson {
         $o.Remove("Folder"); $o.Remove("StoreID")
         $o
     })
-    Write-Json ([ordered]@{ folder = (Get-ComProperty $Folder "FolderPath"); storeId = (Get-ComProperty $Folder "StoreID"); total = $Result.Total; count = $records.Count; query = $Query; items = $records })
+    $o = [ordered]@{ folder = (Get-ComProperty $Folder "FolderPath"); storeId = (Get-ComProperty $Folder "StoreID"); total = $Result.Total; count = $records.Count; query = $Query }
+    if ($Result.Truncated) { $o.notComplete = $Result.Truncated }
+    $o.items = $records
+    Write-Json $o
 }
 
 # Resolve -Days / -DateFrom / -DateTo into a [From, To] pair (To may be $null = now).
@@ -1304,7 +1346,7 @@ function Set-MailFields {
     foreach ($f in $Attachment) {
         if (-not $f) { continue }
         if (-not (Test-Path -LiteralPath $f)) { throw "Attachment not found: $f" }
-        [void]$Mail.Attachments.Add((Resolve-Path -LiteralPath $f).Path)
+        [void]$Mail.Attachments.Add((Resolve-Path -LiteralPath $f).ProviderPath)
     }
 }
 

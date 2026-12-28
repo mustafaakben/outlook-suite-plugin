@@ -103,7 +103,7 @@ if ($tierPresent.Count) {
 }
 $r = Run "outlook-calendar-free.ps1" @("-Days", "14", "-Tier", "1,3", "-Json"); $j = J $r
 Check "-Tier '1,3' (one string) is split" ($r.Exit -eq 0 -and $j -and (@($j.Tiers) -join ",") -eq "1,3" -and @($j.Slots | Where-Object { $_.Tier -notin 1, 3 }).Count -eq 0)
-$r = Run "outlook-calendar-free.ps1" @("-Days", "14", "-IncludeBusy", "-Top", "50", "-Json"); $j = J $r
+$r = Run "outlook-calendar-free.ps1" @("-Days", "14", "-IncludeBusy", "-PerDay", "3", "-Top", "50", "-Json"); $j = J $r
 Check "-IncludeBusy keeps every normal slot" ($r.Exit -eq 0 -and $j -and @($j.Slots).Count -ge @($free.Slots | Where-Object { $_.Tier -le 3 }).Count -and (@($j.Tiers) -join ",") -eq "1,2,3,4")
 $r = Run "outlook-calendar-free.ps1" @("-Days", "14", "-Propose", "-Spread", "-Count", "4", "-Json"); $j = J $r
 $tiersOffered = @($free.Slots | Where-Object { $_.Tier -le 3 } | ForEach-Object { $_.Tier } | Sort-Object -Unique).Count

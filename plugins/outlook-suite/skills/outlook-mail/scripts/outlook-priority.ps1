@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [int]$Days = 1,                  # -Days 0 = no date limit
     [datetime]$DateFrom,
@@ -5,9 +6,9 @@ param(
     [switch]$All,                    # no date limit (an explicit -Days still wins)
     [switch]$Unread,
     [switch]$Read,
-    [string]$Category = "",          # "@Action,@Review": any of these tags
+    [string[]]$Category = @(),          # "@Action,@Review": any of these tags
     [switch]$Untagged,
-    [string]$Priority = "",          # "High", "High,Normal", "Low", "None" (not scored)
+    [string[]]$Priority = @(),          # "High", "High,Normal", "Low", "None" (not scored)
     [string]$From = "",
     [string]$Subject = "",
     [string]$Folder = "Inbox",
@@ -41,9 +42,9 @@ function Split-List([string]$s) { return @(foreach ($part in ($s -split '[,;]'))
 try {
     if ($Unread -and $Read) { throw "-Unread and -Read cannot be used together." }
     if ($Untagged -and $Category) { throw "-Untagged and -Category cannot be used together." }
-    $wantPriority = @(Split-List $Priority)
+    $wantPriority = @(Split-List ($Priority -join ","))
     foreach ($p in $wantPriority) { if ($p -notin $Levels) { throw "-Priority takes High, Normal, Low or None (got '$p')." } }
-    $wantTags = @(Split-List $Category)
+    $wantTags = @(Split-List ($Category -join ","))
 
     $since = $null; $until = $null
     if ($DateFrom -or $DateTo) {
@@ -71,7 +72,7 @@ try {
     $q = @()
     $d = '"urn:schemas:httpmail:datereceived"'
     if ($since) { $q += "$d >= '$($since.ToUniversalTime().ToString('g'))'" }
-    if ($until) { $q += "$d <= '$($until.ToUniversalTime().ToString('g'))'" }
+    if ($until) { $q += "$d < '$($until.AddMinutes(1).ToUniversalTime().ToString('g'))'" }
     if ($Unread) { $q += '"urn:schemas:httpmail:read" = 0' }
     if ($Read) { $q += '"urn:schemas:httpmail:read" = 1' }
     if ($Untagged) { $q += "$Keywords IS NULL" }
@@ -79,7 +80,7 @@ try {
     if ($Subject) { $q += """urn:schemas:httpmail:subject"" LIKE '%$(ConvertTo-DaslText $Subject)%'" }
     if ($From) {
         $s = ConvertTo-DaslText $From
-        $q += "(""urn:schemas:httpmail:fromname"" LIKE '%$s%' OR ""$($script:Prop.SenderSmtp)"" LIKE '%$s%')"
+        $q += "(""urn:schemas:httpmail:fromname"" LIKE '%$s%' OR ""$($script:Prop.SenderSmtp)"" LIKE '%$s%' OR ""urn:schemas:httpmail:fromemail"" LIKE '%$s%')"
     }
     $cols =@($script:Prop.LongTermEntryID, "Subject", "SenderName", $script:Prop.SenderSmtp, "ReceivedTime",
         $script:Prop.MessageFlags, "Categories", $LastVerb, $script:CopilotProp.Score, $script:CopilotProp.Headline,

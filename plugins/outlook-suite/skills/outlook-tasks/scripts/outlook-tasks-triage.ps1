@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [int]$Older = 0,
     [string]$Category = "",

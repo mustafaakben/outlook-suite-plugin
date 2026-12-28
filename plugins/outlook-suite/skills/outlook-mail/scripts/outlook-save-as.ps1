@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [string]$StoreID = "",
@@ -36,8 +37,10 @@ try {
         if ($name.Length -gt 120) { $name = $name.Substring(0, 120) }
         $Path = Join-Path $dir "$name$ext"
     }
+    # Outlook does not know this shell's current folder: give it the full path.
+    $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
     $dir = Split-Path $Path -Parent
-    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
     if (Test-Path -LiteralPath $Path) {
         if ($Overwrite) {
             if ((Confirm-ItemAction -Action "overwrite" -Title "OVERWRITE FILE" -Item $email -Confirmed $Confirm -Details ([ordered]@{ File = $Path }) -What "the overwrite") -ne $true) { exit 0 }
@@ -48,6 +51,7 @@ try {
         }
     }
     $email.SaveAs($Path, $formats[$Format][0])
+    if (-not (Test-Path -LiteralPath $Path)) { throw "Outlook did not write the file: $Path" }
     $size = [math]::Round((Get-Item -LiteralPath $Path).Length / 1KB, 1)
     Write-ActionResult -Title "EMAIL SAVED" -Item $email -Changes ([ordered]@{ File = $Path; Format = $Format; SizeKB = $size }) -Json:$Json -Action "save-as"
 }

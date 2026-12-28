@@ -1,8 +1,9 @@
+[CmdletBinding()]
 param(
     [int]$Days = 1,
     [int]$Limit = 20,
     [switch]$UnreadOnly,
-    [string]$Priority = "",          # Copilot priority: "High", "High,Normal", "Low"
+    [string[]]$Priority = @(),          # Copilot priority: "High", "High,Normal", "Low"
     [string]$Folder = "Inbox",
     [switch]$Detailed,
     [switch]$Json

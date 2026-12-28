@@ -30,7 +30,8 @@ try {
     $ms = [int]$item.MeetingStatus
     if ($ms -eq 5 -or $ms -eq 7) { Stop-WithError "This meeting is already cancelled." }
     if ($ms -eq 3) { Stop-WithError "You were invited to this meeting; only the organizer can cancel it." "Decline instead: outlook-calendar-respond.ps1 -EntryID ... -Response Decline" }
-    if ($rec.Kind -ne "meeting") { Stop-WithError "This is a $($rec.Kind) with no one else invited; there is no one to notify." "Remove it with outlook-calendar-delete.ps1." }
+    # An all-day meeting has Kind "allday", so look at the attendees too.
+    if ($rec.Kind -ne "meeting" -and -not ($ms -eq 1 -and $rec.Attendees -gt 0)) { Stop-WithError "This is a $($rec.Kind) with no one else invited; there is no one to notify." "Remove it with outlook-calendar-delete.ps1." }
 
     $names = @($item.Recipients | ForEach-Object { [string]$_.Name } | Where-Object { $_ -and $_ -ne [string]$Namespace.CurrentUser.Name })
     $scope = "this meeting"

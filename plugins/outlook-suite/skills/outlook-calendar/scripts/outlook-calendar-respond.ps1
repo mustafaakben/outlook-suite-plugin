@@ -47,10 +47,11 @@ try {
     if (-not $send -and $Response -eq "Tentative" -and $oldBusy -in 0, 2) { $newBusy = 1 }
     if (-not $send -and $Response -ne "Decline") { $details.ShowAs = "$($script:BusyNames[$oldBusy]) -> $($script:BusyNames[$newBusy])" }
     if ((Confirm-CalendarAction -Action "respond" -Title "RESPOND TO MEETING" -Item $item -Confirmed $Confirm -Details $details -What $what -Json:$Json) -ne $true) { Write-CalendarPreview; exit 0 }
+    $sent = $false
     if ($send) {
         # Respond(code, fNoUI = $true) returns the response item; Send() sends it.
         $reply = $item.Respond($codes[$Response], $true)
-        if ($reply) { $reply.Send() }
+        if ($reply) { $reply.Send(); $sent = $true }
     } else {
         # -NoResponse never calls Respond(): Microsoft's docs disagree on whether
         # Respond(code, $true) sends by itself. Only the local copy changes instead:
@@ -60,7 +61,7 @@ try {
     }
 
     if ($Json) {
-        $o = ConvertTo-EventJson $rec; $o.Action = "respond"; $o.Response = $Response; $o.Sent = $send
+        $o = ConvertTo-EventJson $rec; $o.Action = "respond"; $o.Response = $Response; $o.Sent = $sent
         if ($details.Contains("Scope")) { $o.Scope = $details.Scope }
         if ($details.Contains("ShowAs")) { $o.ShowAs = $details.ShowAs }
         Write-Json $o; exit 0
@@ -70,7 +71,9 @@ try {
     Write-EventRecord $rec -Prefix "  "
     if ($details.Contains("Scope")) { Write-Host "  Scope: $($details.Scope)" -ForegroundColor Cyan }
     if ($details.Contains("ShowAs")) { Write-Host "  Shows as: $($details.ShowAs)" -ForegroundColor Cyan }
-    if ($send) { Write-Host "  Response sent to the organizer." -ForegroundColor Cyan } else { Write-Host "  Changed in your calendar only; the organizer was not told." -ForegroundColor Gray }
+    if ($sent) { Write-Host "  Response sent to the organizer." -ForegroundColor Cyan }
+    elseif ($send) { Write-Host "  Outlook gave no response to send (the organizer may not have asked for one), so the organizer was not told." -ForegroundColor Yellow }
+    else { Write-Host "  Changed in your calendar only; the organizer was not told." -ForegroundColor Gray }
 }
 catch {
     Stop-WithError $_

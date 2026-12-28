@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [ValidateSet("List", "Show", "Create", "Delete", "SetDefault", "Insert")]
     [string]$Action = "List",

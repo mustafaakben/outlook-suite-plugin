@@ -1,3 +1,4 @@
+[CmdletBinding(PositionalBinding = $false)]   # a stray argument fails instead of landing in another parameter
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet("Move", "Copy", "MarkRead", "MarkUnread", "Flag", "Unflag", "AddCategory", "RemoveCategory", "ClearCategories", "Importance", "Delete")]
@@ -20,7 +21,7 @@ param(
     [switch]$ReadOnly,
     [switch]$HasAttachment,
     [switch]$Flagged,
-    [string]$Category = "",
+    [string[]]$Category = @(),
     [int]$Limit = 500,
 
     [switch]$Confirm,
@@ -48,22 +49,26 @@ try {
     $ids = @($EntryID | ForEach-Object { $_ -split '[,\s]+' } | Where-Object { $_ })
     if ($EntryIDFile) { $ids += @(Get-Content -LiteralPath $EntryIDFile | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
     $targets = New-Object System.Collections.Generic.List[object]
+    $notes = @(); $about = [ordered]@{}   # a search that did not cover everything says so, in text and JSON
     if ($ids.Count -gt 0) {
         foreach ($id in ($ids | Select-Object -Unique)) { $targets.Add([ordered]@{ EntryID = $id; StoreID = ""; Subject = $null }) }
     } elseif ($Folder) {
         $src = Resolve-OutlookFolder -Namespace $Namespace -Path $Folder
         $range = Resolve-DateRange -Days $Days -DateFrom $DateFrom -DateTo $DateTo
         $q = @{ Folder = $src; From = $range[0]; Subject = $Subject; Sender = $From; Recipient = $To; BodyContains = $BodyContains
-            UnreadOnly = $UnreadOnly; ReadOnly = $ReadOnly; HasAttachment = $HasAttachment; Flagged = $Flagged; Category = $Category; Limit = $Limit }
+            UnreadOnly = $UnreadOnly; ReadOnly = $ReadOnly; HasAttachment = $HasAttachment; Flagged = $Flagged; Category = ($Category -join ","); Limit = $Limit }
         if ($range[1]) { $q.To = $range[1] }
         $found = Find-MailRecords @q
         foreach ($r in $found.Records) { $targets.Add([ordered]@{ EntryID = $r.EntryID; StoreID = $r.StoreID; Subject = $r.Subject }) }
-        if ($found.Total -gt $Limit) { Write-Host "Note: $($found.Total) emails match; only the newest $Limit are included (raise -Limit)." -ForegroundColor Yellow }
+        $about.TotalMatching = $found.Total
+        if ($found.Total -gt $Limit) { $notes += "Note: $($found.Total) emails match; only the newest $Limit are included (raise -Limit)." }
+        if ($found.Truncated) { $about.notComplete = $found.Truncated; $notes += "Not complete: $($found.Truncated)." }
     } else {
         Stop-WithError "Say which emails: -EntryID, -EntryIDFile, or -Folder with filters."
     }
     if ($targets.Count -eq 0) {
-        if ($Json) { Write-Json ([ordered]@{ Action = $Action; Matched = 0; Done = 0 }); exit 0 }
+        if ($Json) { $o = [ordered]@{ Action = $Action; Matched = 0; Done = 0 }; foreach ($k in $about.Keys) { $o[$k] = $about[$k] }; Write-Json $o; exit 0 }
+        foreach ($n in $notes) { Write-Host $n -ForegroundColor Yellow }
         Write-Host "No emails matched; nothing to do." -ForegroundColor Gray; exit 0
     }
 
@@ -73,6 +78,7 @@ try {
     if (-not ($Confirm -or -not (Test-ConfirmRequired -Action "bulk"))) {
         Write-Host "=== BULK $($Action.ToUpper()) (PREVIEW) ===" -ForegroundColor Yellow
         Write-Host "  Emails: $($targets.Count)$(if ($Value) { "   Value: $Value" })$(if ($dest) { " ($($dest.FolderPath))" })"
+        foreach ($n in $notes) { Write-Host "  $n" -ForegroundColor Yellow }
         $show = 0
         foreach ($t in $targets) {
             if ($show -ge 10) { Write-Host "  ... and $($targets.Count - 10) more" -ForegroundColor Gray; break }
@@ -85,6 +91,7 @@ try {
         exit 0
     }
 
+    $tags = @($Value.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })   # for AddCategory / RemoveCategory
     $ok = 0; $failed = @(); $newIds = @()
     foreach ($t in $targets) {
         try {
@@ -98,15 +105,17 @@ try {
                 "Unflag" { try { $it.ClearTaskFlag() } catch { }; if ([int]$it.FlagStatus -ne 0) { $it.FlagStatus = 0 }; $it.Save() }
                 "AddCategory" {
                     $cur = @(([string]$it.Categories).Split(',', [StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { $_.Trim() })
-                    if ($cur -notcontains $Value) { $it.Categories = (@($cur) + $Value) -join ", "; $it.Save() }
+                    $new = @($tags | Where-Object { $cur -notcontains $_ })
+                    if ($new.Count) { $it.Categories = (@($cur) + $new) -join ", "; $it.Save() }
                 }
                 "RemoveCategory" {
                     $cur = @(([string]$it.Categories).Split(',', [StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { $_.Trim() })
-                    if ($cur -contains $Value) { $it.Categories = (@($cur | Where-Object { $_ -ne $Value })) -join ", "; $it.Save() }
+                    $keep = @($cur | Where-Object { $tags -notcontains $_ })
+                    if ($keep.Count -ne $cur.Count) { $it.Categories = $keep -join ", "; $it.Save() }
                 }
                 "ClearCategories" { if ($it.Categories) { $it.Categories = ""; $it.Save() } }
                 "Importance" { $it.Importance = @{ "Low" = 0; "Normal" = 1; "High" = 2 }[$Value]; $it.Save() }
-                "Delete" { $it.Delete() }
+                "Delete" { if (Test-InDeletedItems $it.Parent) { throw "already in Deleted Items; use outlook-delete.ps1 -Permanent to remove it for good" }; $it.Delete() }
             }
             $ok++
         } catch {
@@ -115,12 +124,14 @@ try {
     }
 
     $res = [ordered]@{ Action = $Action; Value = $Value; Matched = $targets.Count; Done = $ok; Failed = $failed.Count }
+    foreach ($k in $about.Keys) { $res[$k] = $about[$k] }
     if ($newIds.Count) { $res.NewEntryIDs = $newIds }
     if ($failed.Count) { $res.Failures = $failed }
     if ($Json) { Write-Json $res; if ($failed.Count) { exit 1 } else { exit 0 } }
     Write-Host "=== BULK $($Action.ToUpper()) DONE ===" -ForegroundColor $(if ($failed.Count) { "Yellow" } else { "Green" })
     Write-Host "  Done: $ok of $($targets.Count)$(if ($failed.Count) { "   Failed: $($failed.Count)" })"
-    foreach ($f in $failed | Select-Object -First 10) { Write-Host "  Failed: $($f.EntryID.Substring(0,16))... $($f.Error)" -ForegroundColor Red }
+    foreach ($n in $notes) { Write-Host "  $n" -ForegroundColor Yellow }
+    foreach ($f in $failed | Select-Object -First 10) { Write-Host "  Failed: $($f.EntryID.Substring(0, [Math]::Min(16, $f.EntryID.Length)))... $($f.Error)" -ForegroundColor Red }
     if ($newIds.Count) {
         Write-Host "  New EntryIDs (moving/copying changes them):"
         foreach ($n in $newIds) { Write-Host "    $(@($n.Values)[-1])" }

@@ -5,6 +5,17 @@ All notable changes to the Outlook Suite plugin. Versions follow [Semantic Versi
 ## [Unreleased]
 
 ### Fixed
+- Mail host: `outlook-call.ps1` did not quote the path of `outlook-host.ps1`, so from a folder with a space in its name every call waited about 15 seconds and then ran without the host. A request already handed to the host is never run a second time.
+- Safety: `outlook-reply.ps1` and `outlook-forward.ps1` send only with `-Send` and `-Confirm` together. `-Confirm` alone used to send.
+- Safety: `outlook-tasks-update.ps1` and `outlook-tasks-complete.ps1` preview a task shared with other people unless `-Confirm` (new switch), because Outlook can email them.
+- Safety: `outlook-attachment-read.ps1` never closes a Word, Excel or PowerPoint window that may be the user's, also when a read takes too long or two reads start together. With `-FilePath`, a file it cannot read exits 1 and keeps the JSON record.
+- All scripts: an unknown option is an error instead of being ignored.
+- Mail: `outlook-search-advanced.ps1 -Mailbox` with an unknown name is an error instead of a search in the default mailbox. Its `-Folders` takes full paths together with `-Mailbox`. `-Category`, `-ExcludeCategory`, `-Priority`, `-Kind` and `-Ref` take lists. A partial body search says "Not complete" (`notComplete` in JSON).
+- Mail: `outlook-bulk.ps1` says how many emails match when `-Limit` leaves some out (`TotalMatching` in JSON).
+- Mail: delete and bulk delete refuse items already in Deleted Items unless the delete is permanent. Smaller fixes in draft updates, HTML replies to plain-text mail, snooze cancel, rules, reminders, recall, headers and attachment reading.
+- Calendar: `outlook-calendar-free.ps1` shows its open times in text output again, yearly series work, and clock-change days are right. `X, Y` in an attendee list is looked up, so `Doe, Jane` is one person and `Jane, Bob` two. For all-day events, `-End` in `outlook-calendar-update.ps1` is the last day included, as in create.
+- Tests: `Test-FindAndRead.ps1` no longer closes an Office window it did not open.
+- Contacts: fixes in dedupe, name search with commas or dots, and the import column order.
 - Mail: the result of a sent message showed an empty Subject, To, CC, From and Format, and no preview (`outlook-send.ps1`, `outlook-send-as.ps1`, `outlook-schedule-send.ps1`, `outlook-voting.ps1`, `outlook-request-receipt.ps1`, `outlook-reply.ps1 -Send`, `outlook-forward.ps1 -Send`, `outlook-send-draft.ps1`). Outlook invalidates an item once it is sent, and the summary was read afterwards. The new `Get-ComposeSummary` reads it before `Send()`; `Write-ComposeSummary -Summary` prints that record. A sent result has no EntryID or WebLink, which belonged to the draft.
 
 ## [3.3.0] - 2026-12-09

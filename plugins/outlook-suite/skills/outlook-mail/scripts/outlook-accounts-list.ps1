@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [switch]$Json
 )

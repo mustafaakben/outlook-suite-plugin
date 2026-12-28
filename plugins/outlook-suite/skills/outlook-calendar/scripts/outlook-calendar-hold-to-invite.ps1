@@ -29,7 +29,7 @@ try {
     if ($rec.Kind -ne "hold") { Stop-WithError "This event is a $($rec.Kind), not a hold. Only a hold with no one else invited can be turned into an invitation." }
 
     $bad = @(); $people = @()
-    foreach ($pair in @(@(Split-AttendeeList $Attendees | ForEach-Object { @{ T = $_; Type = 1 } }) + @(Split-AttendeeList $Optional | ForEach-Object { @{ T = $_; Type = 2 } }))) {
+    foreach ($pair in @(@(Split-AttendeeList $Attendees $Namespace | ForEach-Object { @{ T = $_; Type = 1 } }) + @(Split-AttendeeList $Optional $Namespace | ForEach-Object { @{ T = $_; Type = 2 } }))) {
         $a = Resolve-CalendarAttendee -Namespace $Namespace -Text $pair.T
         if ($a.Resolved) { $people += [ordered]@{ Name = $a.Name; Email = $a.Email; Type = $pair.Type } } else { $bad += "$($pair.T): $($a.Note)" }
     }

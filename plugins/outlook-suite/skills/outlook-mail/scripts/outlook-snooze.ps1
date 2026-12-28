@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [ValidateSet("Snooze", "List", "Cancel")]
     [string]$Action = "Snooze",
@@ -32,7 +33,8 @@ param(
 . "$PSScriptRoot\_common.ps1"
 
 $SnoozePrefix = "Reminder: "
-# Internet header that marks a copy made by this script (how List and Cancel recognise it).
+# Internet header that marks a copy made by this script. Its value is the original's Message-ID,
+# so Cancel removes only that email's copy ("1" when the original has none, and on older copies).
 $SnoozeMarker = "http://schemas.microsoft.com/mapi/string/{00020386-0000-0000-C000-000000000046}/X-Outlook-Suite-Snooze"
 
 # Every mail item of the email's thread (just the email when it has no conversation).
@@ -41,10 +43,14 @@ function Get-ThreadItems($Email) {
     if (-not $conv) { return @($Email) }
     $storeId = $Email.Parent.StoreID
     $items = @()
+    $waiting = Get-OutboxEntryIds $Namespace   # never open these: it would stop them from being sent
     $table = $conv.GetTable()
+    [void]$table.Columns.Add($script:Prop.LongTermEntryID)
     while (-not $table.EndOfTable) {
         $row = $table.GetNextRow()
         try {
+            $longId = $row.Item($script:Prop.LongTermEntryID)
+            if ($longId -is [byte[]] -and $waiting.ContainsKey((ConvertTo-HexId $longId))) { continue }
             $it = $Namespace.GetItemFromID([string]$row.Item("EntryID"), $storeId)
             if ([int]$it.Class -eq 43) { $items += $it }
         } catch { }
@@ -70,9 +76,9 @@ function Get-WaitingCopies {
             "http://schemas.microsoft.com/mapi/proptag/0x3FEF0040", "http://schemas.microsoft.com/mapi/proptag/0x0E04001F")
         $rows = $found.Rows
         for ($i = 0; $i -lt $found.Total; $i++) {
-            if ([string]$rows[$i, 2] -ne "1") { continue }
+            if (-not [string]$rows[$i, 2]) { continue }
             $at = $null; try { $at = ([datetime]$rows[$i, 3]).ToLocalTime() } catch { }
-            $out += [ordered]@{ Subject = [string]$rows[$i, 1]; ReturnsAt = $at; To = [string]$rows[$i, 4]; EntryID = [string]$rows[$i, 0]; StoreID = (Get-ComProperty $s "StoreID") }
+            $out += [ordered]@{ Subject = [string]$rows[$i, 1]; ReturnsAt = $at; To = [string]$rows[$i, 4]; Marker = [string]$rows[$i, 2]; EntryID = [string]$rows[$i, 0]; StoreID = (Get-ComProperty $s "StoreID") }
         }
     }
     return $out
@@ -94,9 +100,10 @@ try {
 
     $email = Get-OutlookItem -Namespace $Namespace -EntryID $EntryID -StoreID $StoreID -MessageID $MessageID
     $subject = $SnoozePrefix + [string]$email.Subject
+    $marker = "1"; try { $mid = [string]$email.PropertyAccessor.GetProperty($script:Prop.MessageID); if ($mid) { $marker = $mid } } catch { }
 
     if ($Action -eq "Cancel") {
-        $waiting = @(Get-WaitingCopies | Where-Object { $_.Subject -eq $subject })
+        $waiting = @(Get-WaitingCopies | Where-Object { if ($_.Marker -eq "1") { $_.Subject -eq $subject } else { $marker.StartsWith($_.Marker, [StringComparison]::Ordinal) } })   # a table column stops at 255 characters
         if ($waiting.Count -eq 0) { Stop-WithError "No waiting snooze found for '$($email.Subject)'. See -Action List." }
         $details = [ordered]@{ Waiting = "$($waiting.Count) copy, returns $(Format-MailDate $waiting[0].ReturnsAt)" }
         if ((Confirm-ItemAction -Action "delete" -Title "CANCEL SNOOZE" -Item $email -Confirmed ([bool]$Confirm) -Details $details -What "cancelling the snooze") -ne $true) { exit 0 }
@@ -115,9 +122,8 @@ try {
         elseif ($Minutes -gt 0) { $now.AddMinutes($Minutes) }
         elseif ($When -eq "LaterToday") { $now.AddHours(3) }
         elseif ($When -eq "Tomorrow") { $now.Date.AddDays(1).AddHours(8) }
-        elseif ($When -eq "NextWeek") { $now.Date.AddDays((8 - [int]$now.DayOfWeek) % 7).AddHours(8) }
+        elseif ($When -eq "NextWeek") { $now.Date.AddDays($(if ($now.DayOfWeek -eq 'Monday') { 7 } else { (8 - [int]$now.DayOfWeek) % 7 })).AddHours(8) }
         else { $null }
-    if ($When -eq "NextWeek" -and $at -le $now) { $at = $at.AddDays(7) }
     if (-not $at) { Stop-WithError "Say when: -Until ""2026-12-10 08:00"", -Minutes 30, or -When LaterToday|Tomorrow|NextWeek." }
     if ($at -le $now) { Stop-WithError "The snooze time must be in the future (got $(Format-MailDate $at))." }
 
@@ -138,7 +144,7 @@ try {
     $copy.Subject = $subject
     $copy.SendUsingAccount = $account
     $copy.DeferredDeliveryTime = $at
-    $copy.PropertyAccessor.SetProperty($SnoozeMarker, "1")
+    $copy.PropertyAccessor.SetProperty($SnoozeMarker, $marker)
     # Reply on the copy goes to the original sender, not back to you.
     $sender = Get-SenderSmtp $email
     if ($sender -and $sender -ine $self) { [void]$copy.ReplyRecipients.Add($sender); [void]$copy.ReplyRecipients.ResolveAll() }

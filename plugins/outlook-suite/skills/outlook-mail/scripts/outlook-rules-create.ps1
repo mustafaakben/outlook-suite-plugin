@@ -188,7 +188,7 @@ try {
     if ($DesktopAlert) { $a.DesktopAlert.Enabled = $true }
     if ($PlaySound) {
         if (-not (Test-Path -LiteralPath $PlaySound)) { throw "Sound file not found: $PlaySound" }
-        $a.PlaySound.Enabled = $true; $a.PlaySound.FilePath = (Resolve-Path -LiteralPath $PlaySound).Path
+        $a.PlaySound.Enabled = $true; $a.PlaySound.FilePath = (Resolve-Path -LiteralPath $PlaySound).ProviderPath
     }
     if ($StopProcessing) { $a.Stop.Enabled = $true }
     if ($CcTo) { Add-Recipients $a.CC $CcTo }

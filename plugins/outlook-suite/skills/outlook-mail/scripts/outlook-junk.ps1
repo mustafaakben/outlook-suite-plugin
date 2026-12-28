@@ -60,6 +60,7 @@ try {
     # BlockSender / SafeSender
     $email = $null
     if ($EntryID) { $email = Get-OutlookItem -Namespace $Namespace -EntryID $EntryID -StoreID $StoreID }
+    if ($Address -and $email -and $Address -ine (Get-SenderSmtp $email)) { Stop-WithError "-Address and the sender of that email are different people. Give only one of them." }
     $addr = $Address
     if (-not $addr -and $email) { $addr = Get-SenderSmtp $email }
     if (-not $addr) { Stop-WithError "Give -EntryID of an email from the sender (or -Address with the Exchange Online module)." }

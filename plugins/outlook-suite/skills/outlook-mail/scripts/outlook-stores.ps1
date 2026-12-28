@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$Mailbox = "",
     [int]$TopFolders = 0,
@@ -54,10 +55,10 @@ try {
     $top = @()
     if ($TopFolders -gt 0) {
         $store = Get-RuleStore -Namespace $Namespace -Mailbox $Mailbox
-        $top = @(foreach ($f in (Get-MailSubfolders $store.GetRootFolder())) {
+        $top = @(@(foreach ($f in (Get-MailSubfolders $store.GetRootFolder())) {
             $sz = Get-Prop $f $P.Size
             [ordered]@{ Folder = (($f.FolderPath -replace '^\\\\[^\\]+\\', '') -replace '\\', '/'); Items = $(try { $f.Items.Count } catch { 0 }); SizeBytes = $sz; Size = Format-Size $sz }
-        }) | Sort-Object { [double]$_.SizeBytes } -Descending | Select-Object -First $TopFolders
+        }) | Sort-Object { [double]$_.SizeBytes } -Descending | Select-Object -First $TopFolders)
     }
 
     if ($Json) { Write-Json ([ordered]@{ stores = $list; topFolders = $top }); exit 0 }

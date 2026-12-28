@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$EntryID = "",
     [string]$StoreID = "",
@@ -19,6 +20,8 @@ param(
 
 . "$PSScriptRoot\_common.ps1"
 if (-not $Path) { $Path = Join-Path ([Environment]::GetFolderPath("UserProfile")) "Downloads" }
+# Outlook does not know this shell's current folder: give it the full path.
+$Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 
 $PR_CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
 $PR_HIDDEN = "http://schemas.microsoft.com/mapi/proptag/0x7FFE000B"
@@ -44,7 +47,7 @@ try {
     }
 
     if (-not $ListOnly -and $list.Count -gt 0) {
-        if (-not (Test-Path $Path)) { New-Item -ItemType Directory -Path $Path -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $Path)) { New-Item -ItemType Directory -Path $Path -Force | Out-Null }
         foreach ($a in $list) {
             if ($AttachmentIndex -gt 0 -and $a.Index -ne $AttachmentIndex) { continue }
             if ($a.Inline -and -not $IncludeInline -and $AttachmentIndex -eq 0) { continue }

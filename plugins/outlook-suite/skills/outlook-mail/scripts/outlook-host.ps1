@@ -78,6 +78,8 @@ function Invoke-Request($req) {
     if (-not $path -or -not (Test-Path -LiteralPath $path)) {
         return @{ exitCode = 1; output = "Error: script not found: $path" }
     }
+    # The caller's confirmation setting, not the one of whoever started this host.
+    $env:OUTLOOK_SUITE_REQUIRE_CONFIRM = [string]$req.confirm
     $ps = [powershell]::Create(); $ps.Runspace = $runspace
     [void]$ps.AddScript($runner).AddArgument($path).AddArgument([string]$req.argline).AddArgument([string]$req.cwd)
     try {

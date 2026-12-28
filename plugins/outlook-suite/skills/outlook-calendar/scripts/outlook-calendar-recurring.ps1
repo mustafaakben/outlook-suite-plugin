@@ -124,14 +124,14 @@ try {
                 $rp.MonthOfYear = $Start.Month
                 $desc = "Every $Interval year(s) on $($Start.ToString('MMMM d'))"
             }
-            $rp.Interval = $Interval
+            $rp.Interval = 12 * $Interval   # Outlook counts yearly intervals in months and rejects 1
         }
     }
     if ($Occurrences -gt 0) { $rp.Occurrences = $Occurrences; $desc += ", $Occurrences times" }
     elseif ($PSBoundParameters.ContainsKey("EndByDate")) { $rp.PatternEndDate = $EndByDate; $desc += ", until $($EndByDate.ToString('MMM d, yyyy'))" }
     else { $rp.NoEndDate = $true; $desc += ", no end date" }
 
-    $names = @(Split-AttendeeList $Attendees)
+    $names = @(Split-AttendeeList $Attendees $Namespace)
     $resolved = @()
     if ($names.Count -gt 0) {
         $bad = @()

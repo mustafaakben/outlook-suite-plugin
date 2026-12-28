@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [string]$Name = "",
     [string]$Email = "",
